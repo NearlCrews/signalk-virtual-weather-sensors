@@ -72,6 +72,12 @@ export const PLUGIN = {
   /** Delay before first weather fetch after start, in ms */
   INITIAL_UPDATE_DELAY_MS: 5000,
   /**
+   * How often to look for a position again after a fetch was skipped for want
+   * of one, in ms. The check only reads the local data model, so it can run far
+   * more often than the fetch cadence without spending any provider request.
+   */
+  POSITION_RETRY_INTERVAL_MS: 10_000,
+  /**
    * Multiplier on `updateFrequency` (minutes) used to decide when emitted
    * weather data has gone stale. At the default 30-minute fetch cadence,
    * data older than 60 minutes trips the stale-data error.

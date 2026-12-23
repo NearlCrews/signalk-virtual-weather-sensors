@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Weather and marine data start within seconds of the first GPS fix after a
+  server restart. The plugin usually starts before the GPS source has published,
+  and it then waited for the next scheduled update, 30 minutes at the default
+  cadence, showing "Waiting for GPS position" with a valid fix on the bus. It
+  now checks for a position every 10 seconds while a fetch is waiting on one.
+  (#78)
+
 <a id="v1151"></a>
 
 ## [1.15.1] - 2026-10-17

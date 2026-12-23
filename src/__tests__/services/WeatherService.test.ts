@@ -355,6 +355,107 @@ describe('WeatherService', () => {
       expect((service as unknown as { consecutiveFailures: number }).consecutiveFailures).toBe(0);
     });
   });
+
+  describe('position arriving after start', () => {
+    const position = { latitude: 60, longitude: 5 };
+
+    /** A service whose vessel has no position until `fix.current` is set. */
+    const buildLateGps = (withMarine = false) => {
+      const fix: { current: typeof position | null } = { current: null };
+      const signalKService = {
+        getVesselNavigationData: vi.fn(() => ({ position: fix.current, isComplete: false })),
+        getVesselPosition: vi.fn(() => fix.current),
+        clearCache: vi.fn(),
+      };
+      const weatherProvider = {
+        name: 'Met.no',
+        fetchCurrentWeather: vi.fn(async () => createMockWeatherData()),
+        getRequestCount: vi.fn(() => 0),
+        getRequestCountLast24h: vi.fn(() => 0),
+      };
+      const marineService = {
+        fetchMarine: vi.fn(async () => ({ timestamp: new Date().toISOString() })),
+      };
+      const service = new WeatherService(
+        mockApp as never,
+        createTestConfig({ updateFrequency: 30 }),
+        mockLogger,
+        {
+          weatherProvider: weatherProvider as never,
+          signalKService: signalKService as never,
+          ...(withMarine && { marineService: marineService as never }),
+        }
+      );
+      return { fix, service, signalKService, weatherProvider, marineService };
+    };
+
+    it('fetches within seconds of the first fix, not at the next scheduled update', async () => {
+      const { fix, service, weatherProvider } = buildLateGps();
+      await service.start();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(weatherProvider.fetchCurrentWeather).not.toHaveBeenCalled();
+      expect(service.getTickBanner().message).toBe('Waiting for GPS position');
+
+      fix.current = position;
+      await vi.advanceTimersByTimeAsync(10_000);
+
+      expect(weatherProvider.fetchCurrentWeather).toHaveBeenCalledTimes(1);
+      expect(weatherProvider.fetchCurrentWeather).toHaveBeenCalledWith(position);
+      expect(service.getTickBanner().kind).toBe('status');
+      await service.stop();
+    });
+
+    it('makes up the missed fetch once and then keeps to the schedule', async () => {
+      const { fix, service, weatherProvider } = buildLateGps();
+      await service.start();
+      await vi.advanceTimersByTimeAsync(20_000);
+      fix.current = position;
+      await vi.advanceTimersByTimeAsync(20 * 60_000);
+
+      expect(weatherProvider.fetchCurrentWeather).toHaveBeenCalledTimes(1);
+      await service.stop();
+    });
+
+    it('logs the missing position once, not on every recheck', async () => {
+      const { service } = buildLateGps();
+      await service.start();
+      await vi.advanceTimersByTimeAsync(5 * 60_000);
+
+      const warnings = mockLogger.mock.calls.filter(
+        ([level, message]) => level === 'warn' && message === 'Waiting for GPS position'
+      );
+      expect(warnings).toHaveLength(1);
+      await service.stop();
+    });
+
+    it('fetches the marine layer when the fix arrives', async () => {
+      const { fix, service, marineService } = buildLateGps(true);
+      await service.start();
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(marineService.fetchMarine).not.toHaveBeenCalled();
+
+      fix.current = position;
+      await vi.advanceTimersByTimeAsync(10_000);
+
+      expect(marineService.fetchMarine).toHaveBeenCalledTimes(1);
+      expect(service.getCurrentMarineData()).not.toBeNull();
+      await service.stop();
+    });
+
+    it('stops looking for a position once the service is stopped', async () => {
+      const { fix, service, signalKService, weatherProvider } = buildLateGps(true);
+      await service.start();
+      await vi.advanceTimersByTimeAsync(20_000);
+      await service.stop();
+      const checks = signalKService.getVesselPosition.mock.calls.length;
+
+      fix.current = position;
+      await vi.advanceTimersByTimeAsync(60 * 60_000);
+
+      expect(signalKService.getVesselPosition.mock.calls.length).toBe(checks);
+      expect(weatherProvider.fetchCurrentWeather).not.toHaveBeenCalled();
+    });
+  });
 });
 
 describe('WeatherService - Data Emission', () => {
