@@ -123,6 +123,10 @@ export class WeatherService {
   private marineUpdateTimer: NodeJS.Timeout | null = null;
   private initialMarineUpdateTimer: NodeJS.Timeout | null = null;
   private marineUpdateInFlight: Promise<void> | null = null;
+  /** Pending position recheck; armed only while a fetch is owed for want of a position. */
+  private positionRetryTimer: NodeJS.Timeout | null = null;
+  /** True when the last marine update was skipped because there was no position. */
+  private marineAwaitingPosition = false;
 
   private currentWeatherData: WeatherData | null = null;
   /** Last successful marine snapshot; null until the first marine fetch (or when disabled). */
@@ -311,6 +315,11 @@ export class WeatherService {
         clearTimeout(this.initialMarineUpdateTimer);
         this.initialMarineUpdateTimer = null;
       }
+      if (this.positionRetryTimer) {
+        clearTimeout(this.positionRetryTimer);
+        this.positionRetryTimer = null;
+      }
+      this.marineAwaitingPosition = false;
 
       await this.waitForActiveUpdates();
 
@@ -378,7 +387,13 @@ export class WeatherService {
   private async runMarineUpdate(): Promise<void> {
     try {
       const position = this.signalKService.getVesselNavigationData().position;
-      if (!position) throw new Error('No position available for marine data');
+      if (!position) {
+        this.marineAwaitingPosition = true;
+        this.logger('debug', 'Skipping marine update: no position yet');
+        this.schedulePositionRetry();
+        return;
+      }
+      this.marineAwaitingPosition = false;
       const marine = await this.marineService?.fetchMarine(position);
       if (!marine) return;
       // Drop the result if stop() ran during the fetch: stop() clears
@@ -821,6 +836,58 @@ export class WeatherService {
   }
 
   /**
+   * Look for a position again shortly, instead of waiting out a whole
+   * `updateFrequency`. At server boot this plugin usually starts before the GPS
+   * source has published, so the initial fetch finds no position; without this
+   * the next attempt is the first scheduled update, half an hour later at the
+   * default cadence.
+   *
+   * Idempotent, and a no-op unless the service is running, so a manual
+   * `forceUpdate` on a stopped service cannot leave a timer behind.
+   * @private
+   */
+  private schedulePositionRetry(): void {
+    if (this.positionRetryTimer !== null) return;
+    if (this.state !== 'running' && this.state !== 'starting') return;
+    this.positionRetryTimer = setTimeout(() => {
+      this.positionRetryTimer = null;
+      this.retryAfterMissingPosition();
+    }, PLUGIN.POSITION_RETRY_INTERVAL_MS);
+  }
+
+  /**
+   * Run the updates that were skipped for want of a position, once there is
+   * one. Each layer runs only if its own last attempt was skipped, so a retry
+   * makes up a missed fetch and never adds one: the configured cadence stays an
+   * upper bound on provider requests.
+   * @private
+   */
+  private retryAfterMissingPosition(): void {
+    if (this.state !== 'running') return;
+    const weatherOwed = this.health.kind === 'awaiting-position';
+    const marineOwed = this.marineAwaitingPosition;
+    if (!weatherOwed && !marineOwed) return;
+
+    // Checked here rather than by calling the updates, which would log a
+    // warning on every recheck for as long as the GPS is off.
+    if (this.signalKService.getVesselPosition() === null) {
+      this.schedulePositionRetry();
+      return;
+    }
+
+    this.logger('info', 'Position available, running the skipped updates');
+    if (weatherOwed) {
+      this.updateWeatherData().catch((error) => {
+        this.logger('error', 'Weather update after position wait failed', {
+          error: toErrorMessage(error),
+        });
+      });
+    }
+    // runMarineUpdate handles its own failures and never rejects.
+    if (marineOwed) void this.updateMarineData();
+  }
+
+  /**
    * Update weather data from the active provider. Single-flight: a scheduled tick
    * that fires while a slow fetch is still in flight (or a forceUpdate racing
    * the timer) joins the existing fetch instead of starting a second one.
@@ -876,6 +943,7 @@ export class WeatherService {
         this.health = { kind: 'awaiting-position' };
         this.logger('warn', PLUGIN.STATUS.WAITING_FOR_POSITION);
         this.setBanner('error', PLUGIN.STATUS.WAITING_FOR_POSITION);
+        this.schedulePositionRetry();
         return;
       }
       // Only the position wait clears here. A latched fetch failure stays until

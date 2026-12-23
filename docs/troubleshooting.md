@@ -135,7 +135,11 @@ fixed-coordinates fallback. Three causes:
   because it only selects a weather grid cell, but a source that publishes a
   position less often than every 30 minutes still fails the gate.
 
-Fix: confirm a GPS source is publishing `navigation.position` in the Signal K
+Seeing this banner briefly after a server restart is normal: the plugin usually
+starts before the GPS source has published. It checks again every 10 seconds and
+fetches as soon as a position arrives.
+
+If the banner stays, confirm a GPS source is publishing `navigation.position` in the Signal K
 Data Browser, and check its timestamp is current. Any source whose label
 contains `node-red` is deliberately ignored to avoid feedback loops, so a
 Node-RED-published position will not be picked up; use a different source label
