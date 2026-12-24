@@ -93,7 +93,7 @@ since the last fetch.
 
 | Status dashboard | Notification toggles | Night-red theme |
 | --- | --- | --- |
-| ![The config panel status card and fetch cadence settings](assets/screenshots/config-panel-status.png) | ![The severe-weather notification toggles, opt-in and off by default](assets/screenshots/config-panel-notifications.png) | ![The night-red helm theme, designed to preserve night vision](assets/screenshots/config-panel-night.png) |
+| ![The config panel status card, with the weather source, cadence, and notification sections below it](assets/screenshots/config-panel-status.png) | ![The severe-weather notification toggles, opt-in and off by default](assets/screenshots/config-panel-notifications.png) | ![The night-red helm theme, designed to preserve night vision](assets/screenshots/config-panel-night.png) |
 
 ## Requirements
 

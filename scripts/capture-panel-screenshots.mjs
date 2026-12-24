@@ -47,13 +47,14 @@ try {
       path: resolve(outputDirectory, '00-admin-hero.png'),
     });
 
-    await page.setViewportSize({ width: 800, height: 900 });
+    // The App Store asks for 1280 by 800. The remaining shots leave out the
+    // Admin navigation, so the panel gets the whole width.
     await page.locator('.sidebar, .plugin-list').evaluateAll((elements) => {
       for (const element of elements) element.style.display = 'none';
     });
     await page.locator('.config-column').evaluate((element) => {
       element.style.flex = '1 1 auto';
-      element.style.maxWidth = '720px';
+      element.style.maxWidth = '1120px';
       element.style.marginInline = 'auto';
     });
     await page.addStyleTag({
@@ -69,30 +70,29 @@ try {
       `,
     });
     const panel = page.locator('[data-snui-root]');
-    await panel.screenshot({
-      animations: 'disabled',
-      path: resolve(outputDirectory, 'config-panel-status.png'),
-    });
+    const captureFrom = async (target, name) => {
+      await target.evaluate((element) => {
+        element.style.scrollMarginBlockStart = '16px';
+        element.scrollIntoView({ block: 'start' });
+      });
+      await page.mouse.move(0, 0);
+      await page.waitForTimeout(250);
+      await page.screenshot({
+        animations: 'disabled',
+        caret: 'hide',
+        path: resolve(outputDirectory, name),
+      });
+    };
+    await captureFrom(panel, 'config-panel-status.png');
 
-    await page.setViewportSize({ width: 800, height: 1200 });
-    await page.getByRole('button', { name: /Severe-weather notifications/ }).click();
-    await page.mouse.move(0, 0);
-    await page.waitForTimeout(250);
-    await panel.screenshot({
-      animations: 'disabled',
-      path: resolve(outputDirectory, 'config-panel-notifications.png'),
-    });
+    const notifications = page.getByRole('button', { name: /Severe-weather notifications/ });
+    await notifications.click();
+    await captureFrom(notifications, 'config-panel-notifications.png');
 
-    await page.getByRole('button', { name: /Severe-weather notifications/ }).click();
-    await page.setViewportSize({ width: 800, height: 900 });
+    await notifications.click();
     await page.getByRole('radio', { name: 'Night' }).click();
-    await page.mouse.move(0, 0);
     await page.locator('[data-snui-root][data-snui-theme="night"]').waitFor();
-    await page.waitForTimeout(250);
-    await panel.screenshot({
-      animations: 'disabled',
-      path: resolve(outputDirectory, 'config-panel-night.png'),
-    });
+    await captureFrom(panel, 'config-panel-night.png');
   } finally {
     await browser.close();
   }
