@@ -92,8 +92,10 @@ jobs:
           node-version: 24.22.0
           registry-url: https://registry.npmjs.org/
           package-manager-cache: false
+      # Trusted publishing: npm exchanges this job's OIDC token for a
+      # short-lived credential, so no npm token is stored. The package's trusted
+      # publisher on the npm website names this repository and this workflow file,
+      # so renaming the file breaks publishing until that entry changes too.
       - run: >-
           npx --yes npm@12.2.0 publish ./artifacts/*.tgz
           --provenance --access public
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

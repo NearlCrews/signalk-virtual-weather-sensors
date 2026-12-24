@@ -5,13 +5,6 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
-  # Weekly, after every other Monday schedule in this repository. The plugin
-  # registry reads only the newest 20 Actions runs on the published commit,
-  # and scheduled and Dependabot runs on main HEAD can push the release
-  # commit's plugin-ci run out of that window, which costs the no-plugin-ci
-  # penalty. A fresh scheduled run keeps one inside it.
-  schedule:
-    - cron: '0 8 * * 1'
   workflow_dispatch:
 
 permissions:
@@ -25,9 +18,9 @@ concurrency:
 # installs the packed plugin into a real server and mounts its panel, so this
 # caller leaves the reusable workflow's format, coverage, and integration jobs
 # off. A release needs no tag trigger: the registry credits the run on the
-# release commit's push to main, or the weekly run when main HEAD is still the
-# release commit. Those runs cover Node 22 and 24 on every platform; a pull
-# request runs Node 22 alone, which halves its wait for macOS runners.
+# release commit's push to main. That run covers Node 22 and 24 on every
+# platform; a pull request runs Node 22 alone, which halves its wait for macOS
+# runners.
 jobs:
   validate:
     uses: SignalK/signalk-server/.github/workflows/plugin-ci.yml@340d5bb62c17ec58d2a3497dbbf081cd87af2a96 # master 2026-10-16

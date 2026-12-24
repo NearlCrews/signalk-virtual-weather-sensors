@@ -54,7 +54,10 @@ Also verify:
 Publishing the GitHub Release triggers `.github/workflows/publish.yml`. The
 workflow verifies the tag and commit, runs `verify:release`, packs once, uploads
 the exact tarball, and publishes that downloaded artifact from a separate job
-with npm provenance. npm skips lifecycle scripts such as `prepublishOnly` when it
+with npm provenance. The job authenticates through npm
+[trusted publishing](https://docs.npmjs.com/trusted-publishers): the package's
+settings on the npm website must name this repository and `publish.yml`, and
+renaming either breaks publishing until that entry changes too. npm skips lifecycle scripts such as `prepublishOnly` when it
 publishes a packed tarball, so the workflow's explicit `verify:release` step,
 which includes the full dependency audit, is the release gate.
 

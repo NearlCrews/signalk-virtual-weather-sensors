@@ -158,8 +158,8 @@ The layers are intentional:
 `npm run ci:workflows` and `npm run package:check` also pin the shape of this
 pipeline: the workflow set is fixed, every workflow pins actions by SHA and
 declares concurrency, the development-tree audit never runs on push or pull
-request, plugin CI runs weekly after every other schedule, every workflow that
-runs a Playwright suite installs each engine `playwright.config.ts` uses, the
+request, `weekly.yml` holds the only schedule, every workflow that runs a
+Playwright suite installs each engine `playwright.config.ts` uses, the
 hooks run the gates above, `README.md` carries no relative link targets (the
 Signal K App Store renders them dead), and `biome.json` reads its schema from
 the installed Biome. `npm run check:panel` rejects any `strictVersion`
@@ -254,20 +254,21 @@ its migration notes before changing that version.
   installation. A pull request runs Node 22 alone, to wait on fewer macOS
   runners. Its format, coverage, and integration jobs stay off because
   `ci.yml` covers them. It has no tag trigger: the registry credits the run on
-  the release commit's push to `main`. It also runs weekly, after every other
-  Monday schedule, because the registry reads only the newest 20 Actions runs
-  on the published commit and scheduled and Dependabot runs can otherwise push
-  the plugin-ci run out of that window.
+  the release commit's push to `main`.
 - `codeql.yml` runs the extended JavaScript and TypeScript query suite.
 - `workflow-security.yml` runs actionlint and zizmor against workflow and
-  Dependabot changes and on a weekly schedule. Its `dependency-audit` job runs
-  the full development-tree audit only on that schedule and on demand, never
-  on push or pull request; a scheduled failure emails the owner. It shares this
-  workflow instead of adding one, since every extra run on `main` competes for
-  the registry's 20-run window.
+  Dependabot changes.
+- `weekly.yml` holds the only schedule. It runs the full development-tree
+  audit, which never runs on push or pull request, and calls `codeql.yml` and
+  `workflow-security.yml`. A scheduled failure emails the owner. GitHub switches
+  off a workflow that has a schedule after 60 days without repository activity,
+  and its push and pull request runs stop with it, so no other workflow has one.
+  Turn it back on with `gh workflow enable weekly.yml`.
 - `publish.yml` verifies a release, runs `verify:release` (including the full
   audit) as its release gate, packs once, uploads the exact tarball, and
-  publishes that artifact in a separate job. npm skips `prepublishOnly` when it
+  publishes that artifact in a separate job through npm trusted publishing, so
+  no npm token is stored. The package's trusted publisher on the npm website
+  names this repository and `publish.yml`. npm skips `prepublishOnly` when it
   publishes a packed tarball, so that explicit step is the gate.
 
 The reusable workflow no longer has an armv7 or Node 20 job, so the blocking

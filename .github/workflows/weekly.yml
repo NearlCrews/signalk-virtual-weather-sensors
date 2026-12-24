@@ -1,0 +1,52 @@
+name: Weekly Checks
+
+# Everything that runs on a schedule lives here, and nothing else does. GitHub
+# switches off a workflow that has a `schedule` after 60 days without activity
+# in the repository, and a workflow that is switched off no longer runs on
+# pushes or pull requests either. Kept apart, a quiet spell stops only these
+# weekly runs. Turn them back on with `gh workflow enable weekly.yml`.
+
+on:
+  schedule:
+    - cron: '31 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # The advisory database changes without a commit, so gating pushes on the full
+  # development-tree audit turned unrelated work red. A scheduled failure emails
+  # the owner instead. The runtime audit runs inside `verify` on every push, and
+  # publish.yml repeats this audit through `verify:release`.
+  dependency-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24.22.0
+          package-manager-cache: false
+      # npm audit reads package-lock.json, so no install is needed.
+      - name: Audit the full development tree
+        run: npx --yes npm@12.2.0 run audit:full
+
+  # New queries and newly reported action vulnerabilities reach unchanged code
+  # only through a repeat run. The calls keep the `./` form because actionlint
+  # 1.7.12 rejects the `$/` form zizmor prefers.
+  codeql:
+    uses: ./.github/workflows/codeql.yml # zizmor: ignore[self-repository]
+    permissions:
+      contents: read
+      packages: read
+      security-events: write
+
+  workflow-security:
+    uses: ./.github/workflows/workflow-security.yml # zizmor: ignore[self-repository]

@@ -45,28 +45,18 @@ const jobsOf = (workflow) =>
       block(workflow, header),
     ])
   );
-const SCHEDULED_ONLY =
-  "if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'";
-/** A cron's day-of-week field and its minute of the day, for `M H * * D` schedules. */
-const cronTimes = (workflow) =>
-  [...workflow.matchAll(/cron:\s*'(\d+) (\d+) \* \* (\S+)'/g)].map(([, minute, hour, day]) => ({
-    day,
-    minute: Number(hour) * 60 + Number(minute),
-  }));
 
-// The plugin registry reads only the newest 20 Actions runs on a published
-// commit, and every run on main HEAD can push the plugin-ci run it credits
-// out of that window. Adding a workflow adds runs, so the set is pinned.
 const expectedWorkflows = [
   'ci.yml',
   'codeql.yml',
   'plugin-ci.yml',
   'publish.yml',
+  'weekly.yml',
   'workflow-security.yml',
 ];
 if (JSON.stringify([...workflows.keys()].sort()) !== JSON.stringify(expectedWorkflows)) {
   failures.push(
-    `Workflows must be exactly ${expectedWorkflows.join(', ')}; fold new scheduled work into an existing workflow.`
+    `Workflows must be exactly ${expectedWorkflows.join(', ')}; fold new scheduled work into weekly.yml.`
   );
 }
 
@@ -86,22 +76,38 @@ for (const [name, workflow] of workflows) {
     if (!workflow.includes('cancel-in-progress: false')) {
       failures.push(`${path} must never cancel an in-progress publish.`);
     }
-  } else if (
-    !/^ {2}group: \$\{\{ github\.workflow \}\}-\$\{\{ github\.ref \}\}$/m.test(workflow) ||
-    !workflow.includes('cancel-in-progress: true')
+  } else {
+    // A called workflow sees its caller's name in `github.workflow`, so one that
+    // weekly.yml calls spells its own out.
+    const triggers = block(workflow, 'on:');
+    const owner = triggers.includes('workflow_call:')
+      ? name.replace('.yml', '')
+      : `\${{ github.workflow }}`;
+    if (
+      !workflow.includes(`\n  group: ${owner}-\${{ github.ref }}\n`) ||
+      !workflow.includes('cancel-in-progress: true')
+    ) {
+      failures.push(
+        `${path} must declare concurrency group ${owner}-\${{ github.ref }} with cancel-in-progress: true.`
+      );
+    }
+  }
+
+  // GitHub switches off a workflow with a schedule after 60 days without
+  // repository activity, and then its push and pull request runs stop too.
+  const isWeekly = name === 'weekly.yml';
+  const workflowOn = block(workflow, 'on:');
+  if (
+    workflowOn.includes('schedule:') !== isWeekly ||
+    (isWeekly && /^ {2}(?:push|pull_request):/m.test(workflowOn))
   ) {
-    failures.push(
-      `${path} must declare concurrency group \${{ github.workflow }}-\${{ github.ref }} with cancel-in-progress: true.`
-    );
+    failures.push(`${path}: weekly.yml alone holds a schedule, and runs on nothing else.`);
   }
 
   // The development-tree audit reads an advisory database that changes
-  // without a commit, so it never gates a push or a pull request: a job that
-  // reaches it in a push or pull-request workflow runs only on a schedule or
-  // on dispatch.
+  // without a commit, so it never gates a push or a pull request.
   if (/^ {2}(?:push|pull_request):/m.test(block(workflow, 'on:'))) {
     for (const [job, jobBlock] of jobsOf(workflow)) {
-      if (jobBlock.includes(SCHEDULED_ONLY)) continue;
       for (const script of workflowScripts(jobBlock)) {
         if (reachableScripts(scripts, script).has('audit:full')) {
           failures.push(
@@ -190,17 +196,14 @@ for (const expected of [
 }
 
 const workflowSecurity = workflows.get('workflow-security.yml') ?? '';
-const securityTriggers = block(workflowSecurity, 'on:');
-const dependencyAudit = jobsOf(workflowSecurity).get('dependency-audit') ?? '';
-if (
-  !securityTriggers.includes('schedule:') ||
-  !securityTriggers.includes('workflow_dispatch:') ||
-  !dependencyAudit.includes(SCHEDULED_ONLY) ||
-  !runsScript(dependencyAudit, 'audit:full')
-) {
-  failures.push(
-    'workflow-security.yml must keep a dependency-audit job that runs audit:full only on its schedule and on dispatch.'
-  );
+const weekly = workflows.get('weekly.yml') ?? '';
+if (!runsScript(jobsOf(weekly).get('dependency-audit') ?? '', 'audit:full')) {
+  failures.push('weekly.yml must keep a dependency-audit job that runs audit:full.');
+}
+for (const called of ['codeql.yml', 'workflow-security.yml']) {
+  if (!weekly.includes(`uses: ./.github/workflows/${called}`)) {
+    failures.push(`weekly.yml must call ${called}.`);
+  }
 }
 for (const expected of ['actionlint@v1.7.12', 'zizmor-action@']) {
   if (!workflowSecurity.includes(expected)) {
@@ -210,20 +213,10 @@ for (const expected of ['actionlint@v1.7.12', 'zizmor-action@']) {
 
 const pluginCi = workflows.get('plugin-ci.yml') ?? '';
 const pluginCiTriggers = block(pluginCi, 'on:');
-for (const expected of ['push:', 'pull_request:', 'schedule:', 'workflow_dispatch:']) {
+for (const expected of ['push:', 'pull_request:', 'workflow_dispatch:']) {
   if (!pluginCiTriggers.includes(expected)) {
     failures.push(`plugin-ci.yml must trigger on ${expected.slice(0, -1)}.`);
   }
-}
-// The weekly plugin-ci run comes after every other schedule on the same day,
-// so it is the newest run on main HEAD that week.
-const [pluginCiCron] = cronTimes(pluginCiTriggers);
-const laterSchedules = [...workflows]
-  .filter(([name]) => name !== 'plugin-ci.yml')
-  .flatMap(([, workflow]) => cronTimes(workflow))
-  .filter(({ day, minute }) => day === pluginCiCron?.day && minute >= pluginCiCron.minute);
-if (!pluginCiCron || laterSchedules.length > 0) {
-  failures.push('plugin-ci.yml must run weekly, later than every other schedule on that day.');
 }
 // Only a pull request may run less than the full Node matrix: the registry
 // publishes the per-platform results of the run on the release commit.
@@ -237,8 +230,7 @@ if (
   );
 }
 // ci.yml runs formatting and coverage once and owns the Admin integration
-// job; the release commit's push run, or the weekly run, is what the registry
-// credits.
+// job; the release commit's push run is what the registry credits.
 for (const [pattern, reason] of [
   [/^ {4}tags:/m, 'a tag trigger'],
   [/format-check-command:/, 'format-check-command'],
@@ -272,6 +264,9 @@ for (const expected of [
 ]) {
   if (!publish.includes(expected)) failures.push(`publish.yml must include ${expected}.`);
 }
+if (/NODE_AUTH_TOKEN|NPM_TOKEN/.test(publish) || !publish.includes('id-token: write')) {
+  failures.push('publish.yml must publish through npm trusted publishing, without a stored token.');
+}
 
 if (failures.length > 0) {
   console.error(failures.join('\n'));
@@ -279,5 +274,5 @@ if (failures.length > 0) {
 }
 
 console.log(
-  'Workflow set, pins, concurrency, audit placement, plugin-ci schedule, browser installs, script and hook shapes, compatibility and Admin lanes, and publish handoff passed.'
+  'Workflow set, pins, concurrency, audit placement, schedules, browser installs, script and hook shapes, compatibility and Admin lanes, and publish handoff passed.'
 );
