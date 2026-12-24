@@ -251,7 +251,8 @@ its migration notes before changing that version.
   but its panel cannot mount.
 - `plugin-ci.yml` pins the official Signal K reusable workflow and tests Node
   22 and 24 on Linux x64, Linux arm64, macOS, and Windows, plus packaging and
-  installation. Its format, coverage, and integration jobs stay off because
+  installation. A pull request runs Node 22 alone, to wait on fewer macOS
+  runners. Its format, coverage, and integration jobs stay off because
   `ci.yml` covers them. It has no tag trigger: the registry credits the run on
   the release commit's push to `main`. It also runs weekly, after every other
   Monday schedule, because the registry reads only the newest 20 Actions runs

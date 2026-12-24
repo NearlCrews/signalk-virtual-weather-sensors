@@ -26,11 +26,12 @@ concurrency:
 # caller leaves the reusable workflow's format, coverage, and integration jobs
 # off. A release needs no tag trigger: the registry credits the run on the
 # release commit's push to main, or the weekly run when main HEAD is still the
-# release commit.
+# release commit. Those runs cover Node 22 and 24 on every platform; a pull
+# request runs Node 22 alone, which halves its wait for macOS runners.
 jobs:
   validate:
     uses: SignalK/signalk-server/.github/workflows/plugin-ci.yml@340d5bb62c17ec58d2a3497dbbf081cd87af2a96 # master 2026-10-16
     with:
       test-command: npm run test:run
       build-command: npm run build
-      node-versions: '["22", "24"]'
+      node-versions: ${{ github.event_name == 'pull_request' && '["22"]' || '["22", "24"]' }}
