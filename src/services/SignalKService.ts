@@ -228,10 +228,7 @@ export class SignalKService {
       }
 
       if (!isValidCoordinates(value.latitude, value.longitude)) {
-        this.logger('warn', 'Invalid position coordinates', {
-          latitude: value.latitude,
-          longitude: value.longitude,
-        });
+        this.logger('warn', 'Invalid position coordinates', { source: positionData.$source });
         return EMPTY_READING;
       }
 
