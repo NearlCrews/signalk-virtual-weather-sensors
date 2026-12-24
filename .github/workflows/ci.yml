@@ -26,7 +26,10 @@ jobs:
           node-version: 24.22.0
           package-manager-cache: false
       - run: npx --yes npm@12.2.0 ci
+      # Normally under two minutes. Some runners get an Ubuntu mirror so slow that this has taken over
+      # twenty, so stop early: a rerun gets another machine.
       - run: npx playwright install --with-deps chromium firefox webkit
+        timeout-minutes: 5
       # `verify` plus the cross-browser matrix, deliberately NOT
       # `verify:release`. That chain ends with `audit:full`, an audit of the
       # whole development tree, and the advisory database is an external input
