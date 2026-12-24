@@ -162,7 +162,7 @@ export class OpenMeteoService implements ForecastCapableProvider {
     assertValidCoordinates(location, 'Open-Meteo request');
     // A mapping failure is logged by the WeatherService update that called
     // this, as on the Met.no path, so only the fetch is wrapped here.
-    const response = await this.logFailure('weather', location, () =>
+    const response = await this.logFailure('weather', () =>
       this.fetchResponse<OpenMeteoCurrentResponse>(this.buildUrl(location))
     );
     const weatherData = mapOpenMeteoCurrentToWeatherData(response);
@@ -177,7 +177,7 @@ export class OpenMeteoService implements ForecastCapableProvider {
   /** Fetch a single current observation at `location` in the SK v2 WeatherData shape. */
   public async getObservation(location: GeoLocation): Promise<SKWeatherData> {
     assertValidCoordinates(location, 'Open-Meteo observation');
-    return this.logFailure('observation', location, async () => {
+    return this.logFailure('observation', async () => {
       const response = await this.observationCache.get(toCoordKey(location), () =>
         this.fetchResponse<OpenMeteoCurrentResponse>(this.buildUrl(location))
       );
@@ -188,7 +188,7 @@ export class OpenMeteoService implements ForecastCapableProvider {
   /** Fetch hourly (point) forecasts for the next 48 hours in ascending order. */
   public async getHourlyForecast(location: GeoLocation): Promise<SKWeatherData[]> {
     assertValidCoordinates(location, 'Open-Meteo hourly forecast');
-    return this.logFailure('hourly forecast', location, async () => {
+    return this.logFailure('hourly forecast', async () => {
       const url = this.buildForecastUrl(location, {
         hourly: HOURLY_PARAMS,
         forecastDays: HOURLY_FORECAST_DAYS,
@@ -203,7 +203,7 @@ export class OpenMeteoService implements ForecastCapableProvider {
   /** Fetch daily forecasts for the next 7 days in ascending order. */
   public async getDailyForecast(location: GeoLocation): Promise<SKWeatherData[]> {
     assertValidCoordinates(location, 'Open-Meteo daily forecast');
-    return this.logFailure('daily forecast', location, async () => {
+    return this.logFailure('daily forecast', async () => {
       const url = this.buildForecastUrl(location, {
         daily: DAILY_PARAMS,
         forecastDays: DAILY_FORECAST_DAYS,
@@ -216,17 +216,12 @@ export class OpenMeteoService implements ForecastCapableProvider {
   }
 
   /** Run one public fetch, logging a failure other than an abort before rethrowing it. */
-  private async logFailure<T>(
-    what: string,
-    location: GeoLocation,
-    run: () => Promise<T>
-  ): Promise<T> {
+  private async logFailure<T>(what: string, run: () => Promise<T>): Promise<T> {
     try {
       return await run();
     } catch (error) {
       if (!isAbortError(error)) {
         this.logger('error', `Failed to fetch Open-Meteo ${what}`, {
-          location: `${location.latitude},${location.longitude}`,
           error: toErrorMessage(error),
         });
       }

@@ -211,7 +211,6 @@ export class AccuWeatherService implements CurrentWeatherProvider {
     } catch (error) {
       if (isAbortError(error)) throw error;
       this.logger('error', 'Failed to fetch weather data', {
-        location: `${location.latitude},${location.longitude}`,
         error: toErrorMessage(error),
       });
       throw error;

@@ -179,7 +179,6 @@ export class MetNoService implements ForecastCapableProvider {
     } catch (error) {
       if (isAbortError(error)) throw error;
       this.logger('error', 'Failed to fetch Met.no forecast', {
-        location: `${location.latitude},${location.longitude}`,
         error: toErrorMessage(error),
       });
       throw error;

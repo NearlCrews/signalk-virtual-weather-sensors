@@ -142,10 +142,7 @@ export class WarningsService {
         return [];
       }
       const message = toErrorMessage(error);
-      this.logger('warn', 'NWS warnings fetch failed', {
-        point,
-        error: message,
-      });
+      this.logger('warn', 'NWS warnings fetch failed', { error: message });
       throw new Error(`NWS warnings unavailable: ${message}`, { cause: error });
     }
   }
@@ -164,10 +161,7 @@ export class WarningsService {
     } catch (error) {
       if (isAbortError(error)) throw error;
       const message = toErrorMessage(error);
-      this.logger('warn', 'MetAlerts warnings fetch failed', {
-        point: `${url.searchParams.get('lat')},${url.searchParams.get('lon')}`,
-        error: message,
-      });
+      this.logger('warn', 'MetAlerts warnings fetch failed', { error: message });
       throw new Error(`MET Norway warnings unavailable: ${message}`, { cause: error });
     }
   }
