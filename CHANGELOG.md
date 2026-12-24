@@ -7,8 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The v2 Weather API no longer returns `outside.absoluteHumidity`. The server
+  defines that field as a ratio, and the plugin sent kilograms per cubic meter.
+  `environment.weather.absoluteHumidity` is unchanged.
+- Releases publish through npm trusted publishing, so the repository no longer
+  stores an npm token.
+- Every scheduled check runs from one workflow. GitHub switches off a scheduled
+  workflow after 60 quiet days, which would also have stopped its push and pull
+  request runs.
+- Development tools move to releases without open security advisories. webpack is
+  held at 5.113 until a `signalk-nearlcrews-ui` release reads bundles built with
+  5.114.
+
 ### Fixed
 
+- Weather and sea-state values are cleared when the plugin stops or is disabled.
+  The last readings used to stay in Signal K as if current until the server
+  restarted.
+- Failed weather requests no longer write the vessel's position to the server
+  log.
 - Weather and marine data start within seconds of the first GPS fix after a
   server restart. The plugin usually starts before the GPS source has published,
   and it then waited for the next scheduled update, 30 minutes at the default
