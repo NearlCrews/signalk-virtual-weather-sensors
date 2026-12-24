@@ -262,8 +262,9 @@ Test configuration in `vitest.config.ts` includes path aliases (`@/`, `@/service
   against signalk-server 2.24.0, whose Admin 2.24.2 reports the module as not available).
 - `plugin-ci.yml` calls the official reusable workflow with only test, build, and Node versions:
   no format, coverage, or integration jobs (ci.yml owns them) and no tag trigger (the registry
-  credits the release commit's push run). It also runs weekly at Monday 08:00 UTC, after every
-  other schedule: the registry reads only the newest 20 Actions runs on the published commit
+  credits the release commit's push run). Pull requests run Node 22 alone, to wait on fewer macOS
+  runners; every other run keeps Node 22 and 24, because the registry publishes its results. It
+  also runs weekly at Monday 08:00 UTC, after every other schedule: the registry reads only the newest 20 Actions runs on the published commit
   (signalk-plugin-registry `scripts/build-api.ts`, `per_page=20`), so scheduled and Dependabot
   runs on main HEAD can evict the plugin-ci run and cost the -10 no-plugin-ci penalty.
 - `workflow-security.yml` runs actionlint and zizmor on workflow and Dependabot changes and weekly.

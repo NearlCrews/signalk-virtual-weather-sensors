@@ -225,6 +225,17 @@ const laterSchedules = [...workflows]
 if (!pluginCiCron || laterSchedules.length > 0) {
   failures.push('plugin-ci.yml must run weekly, later than every other schedule on that day.');
 }
+// Only a pull request may run less than the full Node matrix: the registry
+// publishes the per-platform results of the run on the release commit.
+if (
+  !pluginCi.includes(
+    `node-versions: \${{ github.event_name == 'pull_request' && '["22"]' || '["22", "24"]' }}`
+  )
+) {
+  failures.push(
+    'plugin-ci.yml must run Node 22 and 24 everywhere but on pull requests, which run Node 22.'
+  );
+}
 // ci.yml runs formatting and coverage once and owns the Admin integration
 // job; the release commit's push run, or the weekly run, is what the registry
 // credits.
