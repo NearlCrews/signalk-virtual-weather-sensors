@@ -11,15 +11,17 @@ on:
     paths:
       - '.github/workflows/**'
       - '.github/dependabot.yml'
-  schedule:
-    - cron: '31 6 * * 1'
+  # weekly.yml calls this for the weekly check.
+  workflow_call:
   workflow_dispatch:
 
 permissions:
   contents: read
 
+# A called workflow sees its caller's name in `github.workflow`, so the group is
+# spelled out: sharing the caller's group would cancel the weekly run.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: workflow-security-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -48,28 +50,3 @@ jobs:
         with:
           advanced-security: false
           online-audits: false
-
-  dependency-audit:
-    # The full development-tree audit runs only on the weekly schedule and on
-    # dispatch, so push and pull-request runs show actionlint and zizmor
-    # alone. The advisory database changes without a commit, so gating pushes
-    # on it turned unrelated work red; a scheduled failure emails the owner
-    # instead. It lives in this already-scheduled workflow rather than its own
-    # file because the plugin registry reads only the newest 20 Actions runs
-    # on a commit, and every extra run on main HEAD can evict the plugin-ci run
-    # it credits. The runtime audit the registry scores runs inside `verify` on
-    # every push, and publish.yml repeats this audit through `verify:release`.
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 24.22.0
-          package-manager-cache: false
-      - run: npx --yes npm@12.2.0 ci
-      - name: Audit the full development tree
-        run: npx --yes npm@12.2.0 run audit:full

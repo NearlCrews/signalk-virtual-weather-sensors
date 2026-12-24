@@ -5,14 +5,16 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
-  schedule:
-    - cron: '0 7 * * 1'
+  # weekly.yml calls this for the weekly scan.
+  workflow_call:
 
 permissions:
   contents: read
 
+# A called workflow sees its caller's name in `github.workflow`, so the group is
+# spelled out: sharing the caller's group would cancel the weekly run.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: codeql-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
