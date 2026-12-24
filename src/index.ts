@@ -11,7 +11,11 @@ import { DEFAULT_CONFIG, ERROR_CODES, PLUGIN } from './constants/index.js';
 import { MarinePathMapper } from './mappers/MarinePathMapper.js';
 import { NMEA2000PathMapper } from './mappers/NMEA2000PathMapper.js';
 import { WeatherNotifier } from './notifications/WeatherNotifier.js';
-import { publishNotificationDelta, setupEnhancedEmissionSystem } from './plugin/emission.js';
+import {
+  clearPublishedValues,
+  publishNotificationDelta,
+  setupEnhancedEmissionSystem,
+} from './plugin/emission.js';
 import { type PluginInstance, setBanner } from './plugin/instance.js';
 import { createLogger } from './plugin/logging.js';
 import { PANEL_OPENAPI, registerPanelRoutes } from './plugin/panelRoutes.js';
@@ -48,6 +52,7 @@ export default function createPlugin(app: ServerAPI): Plugin {
     state: 'stopped',
     startTime: null,
     logger: createLogger(app),
+    publishedPaths: new Map(),
     cachedDelta: null,
     cachedWeatherDataRef: null,
     metaEmitted: false,
@@ -383,6 +388,11 @@ async function cleanup(instance: PluginInstance, app: ServerAPI): Promise<void> 
 
   instance.pathMapper = null;
   instance.marinePathMapper = null;
+  try {
+    clearPublishedValues(instance, app);
+  } catch (error) {
+    instance.logger('error', 'Error clearing weather values', { error: toErrorMessage(error) });
+  }
   if (instance.notifier) {
     try {
       const cleared = instance.notifier.clearAll();

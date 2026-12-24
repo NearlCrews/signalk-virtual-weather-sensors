@@ -585,6 +585,51 @@ describe('plugin entry: registerWithRouter exposes panel REST endpoints', () => 
   });
 });
 
+describe('plugin entry: values are cleared on stop', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    resetStubState();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const clearingDeltas = (app: ReturnType<typeof buildMockApp>) =>
+    app.handleMessage.mock.calls
+      .map((call) => call[1].updates[0])
+      .filter((update) => update.values?.some((v: { value: unknown }) => v.value === null));
+
+  it('sends null for every published path under the source that published it', async () => {
+    stubState.getCurrentWeatherData = () => ({ temperature: 283.15 });
+    const app = buildMockApp();
+    const plugin = createPlugin(app as never);
+    await plugin.start(baseSettings, () => {});
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(clearingDeltas(app)).toEqual([]);
+
+    await plugin.stop();
+    expect(clearingDeltas(app)).toEqual([
+      expect.objectContaining({
+        $source: 'accuweather',
+        values: [{ path: 'environment.outside.temperature', value: null }],
+      }),
+    ]);
+
+    await plugin.stop();
+    expect(clearingDeltas(app)).toHaveLength(1);
+  });
+
+  it('sends nothing when no value was ever published', async () => {
+    const app = buildMockApp();
+    const plugin = createPlugin(app as never);
+    await plugin.start(baseSettings, () => {});
+    await vi.advanceTimersByTimeAsync(3000);
+    await plugin.stop();
+    expect(clearingDeltas(app)).toEqual([]);
+  });
+});
+
 describe('Weather provider registration', () => {
   beforeEach(() => {
     vi.useFakeTimers();

@@ -4,7 +4,7 @@
  * extracted feature modules can all import one-way without creating a cycle.
  */
 
-import type { Delta, ServerAPI, SourceRef } from '@signalk/server-api';
+import type { Delta, Path, ServerAPI, SourceRef } from '@signalk/server-api';
 import type { MarinePathMapper } from '../mappers/MarinePathMapper.js';
 import type { NMEA2000PathMapper } from '../mappers/NMEA2000PathMapper.js';
 import type { WeatherNotifier } from '../notifications/WeatherNotifier.js';
@@ -39,6 +39,8 @@ export interface PluginInstance {
   state: PluginState;
   startTime: Date | null;
   logger: Logger;
+  /** Every value path published this start cycle, per `$source`, so stopping can clear them. */
+  publishedPaths: Map<SourceRef, Set<Path>>;
   /** Cached delta to avoid rebuilding on every emission tick */
   cachedDelta: Delta | null;
   cachedWeatherDataRef: WeatherData | null;

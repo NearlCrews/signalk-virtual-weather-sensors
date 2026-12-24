@@ -4,7 +4,14 @@
  * interval, rebuilding the cached delta only when new weather data arrives.
  */
 
-import { type PathValue, type ServerAPI, SKVersion } from '@signalk/server-api';
+import {
+  type Delta,
+  hasValues,
+  type Path,
+  type PathValue,
+  type ServerAPI,
+  SKVersion,
+} from '@signalk/server-api';
 import { PLUGIN } from '../constants/index.js';
 import type { NMEA2000PathMapper } from '../mappers/NMEA2000PathMapper.js';
 import { isMarineDataEmpty } from '../mappers/OpenMeteoMarineMapper.js';
@@ -12,7 +19,7 @@ import type { NotificationEvaluation } from '../notifications/WeatherNotifier.js
 import type { WeatherService } from '../services/WeatherService.js';
 import type { PluginConfiguration, WeatherData } from '../types/index.js';
 import { msToWholeMinutes, toErrorMessage } from '../utils/conversions.js';
-import { buildValuesDelta } from '../utils/skDelta.js';
+import { buildValuesDelta, pv } from '../utils/skDelta.js';
 import { type PluginInstance, setBanner } from './instance.js';
 
 /** Stand-in for a tick with no notifier: nothing to publish and nothing to record. */
@@ -118,6 +125,7 @@ function emitWeatherDelta(
 
   if (!instance.cachedDelta) return;
 
+  if (evaluation) recordPublishedPaths(instance, instance.cachedDelta);
   app.handleMessage(PLUGIN.NAME, instance.cachedDelta, SKVersion.v1);
 
   // The notifier returns PathValues only on transition, so a non-empty list
@@ -195,6 +203,33 @@ export function publishNotificationDelta(
   );
 }
 
+/** Remember the paths of a freshly built values delta for {@link clearPublishedValues}. */
+function recordPublishedPaths(instance: PluginInstance, delta: Delta): void {
+  for (const update of delta.updates) {
+    if (!hasValues(update) || update.$source === undefined) continue;
+    let paths = instance.publishedPaths.get(update.$source);
+    if (!paths) {
+      paths = new Set<Path>();
+      instance.publishedPaths.set(update.$source, paths);
+    }
+    for (const { path } of update.values) paths.add(path);
+  }
+}
+
+/**
+ * Send `null` for every value published this start cycle, each under the
+ * `$source` that carried it. The server clears a stopped plugin's own source,
+ * but these deltas carry a provider's, so without this the last readings would
+ * stand as current until the server restarts.
+ */
+export function clearPublishedValues(instance: PluginInstance, app: ServerAPI): void {
+  for (const [sourceRef, paths] of instance.publishedPaths) {
+    const values = [...paths].map((path) => pv(path, null));
+    app.handleMessage(PLUGIN.NAME, buildValuesDelta(values, undefined, sourceRef), SKVersion.v1);
+  }
+  instance.publishedPaths.clear();
+}
+
 /**
  * Emit the optional marine (sea-state) delta. No-op when the marine layer is
  * disabled, before the first marine fetch, or for an inland point where the
@@ -215,7 +250,8 @@ function emitMarineTick(instance: PluginInstance, app: ServerAPI): void {
   // skips the per-field emptiness scan, which only runs on a genuinely new
   // snapshot. An inland point with no usable sea-state pins a null delta so the
   // tick emits nothing (and the marine meta never ships without real data).
-  if (marine !== instance.cachedMarineDataRef) {
+  const marineChanged = marine !== instance.cachedMarineDataRef;
+  if (marineChanged) {
     instance.cachedMarineDataRef = marine;
     instance.cachedMarineDelta = isMarineDataEmpty(marine)
       ? null
@@ -223,6 +259,7 @@ function emitMarineTick(instance: PluginInstance, app: ServerAPI): void {
   }
   if (!instance.cachedMarineDelta) return;
 
+  if (marineChanged) recordPublishedPaths(instance, instance.cachedMarineDelta);
   app.handleMessage(PLUGIN.NAME, instance.cachedMarineDelta, SKVersion.v1);
 
   if (!instance.marineMetaEmitted) {
