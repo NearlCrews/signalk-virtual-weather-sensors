@@ -105,6 +105,12 @@
     },
     "@vitest/ui": {
       "@types/node": "$@types/node"
+    },
+    "micromark-extension-math": {
+      "katex": "^0.19.0"
+    },
+    "@stryker-mutator/core": {
+      "minimatch": "^11.0.8"
     }
   },
   "devDependencies": {
@@ -130,7 +136,7 @@
     "esbuild": "^0.28.2",
     "esbuild-loader": "^4.5.0",
     "knip": "6.41.0",
-    "markdownlint": "0.42.0",
+    "markdownlint": "0.42.2",
     "publint": "0.3.25",
     "react": "19.3.1",
     "react-dom": "19.3.1",
@@ -140,7 +146,7 @@
     "typescript": "7.0.2",
     "vite": "^8.3.4",
     "vitest": "5.0.5",
-    "webpack": "^5.112.0",
+    "webpack": "5.113.0",
     "webpack-cli": "^7.2.3"
   },
   "scripts": {
