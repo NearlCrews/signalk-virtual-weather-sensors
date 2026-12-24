@@ -3,7 +3,6 @@ import { useEffect, useRef, useState } from 'react';
 import {
   Button,
   LabeledField,
-  LiveRegion,
   Stack,
   StatusIndicator,
   splitLabeledFieldControlProps,
@@ -135,33 +134,26 @@ export default function ApiKeyField({
               trailingContent={
                 <Button
                   size="compact"
-                  aria-label="Test API key"
                   aria-describedby={descriptionId}
                   loading={pending}
                   loadingLabel="Testing"
                   onClick={() => void doTestKey()}
                 >
-                  Test
+                  Test<VisuallyHidden> API key</VisuallyHidden>
                 </Button>
               }
             />
           );
         }}
       </LabeledField>
-      {result ? (
-        <StatusIndicator tone={result.state === 'ok' ? 'success' : 'info'}>
-          {result.message}
-        </StatusIndicator>
-      ) : null}
       {/*
-       * The announcer is always mounted and only its text changes. `live` on
-       * the StatusIndicator above would have put `role` and `aria-live` on the
-       * element that carries the text, so the region and its content would be
-       * created in one commit: screen readers only observe a region that
-       * already existed, and the result of a key test, which spends a real
-       * AccuWeather API call, might never be announced.
+       * Always mounted with `live="polite"` so the region exists before the
+       * first test result arrives; with no result it renders an empty shell
+       * that takes no space.
        */}
-      <LiveRegion message={result?.message ?? ''} />
+      <StatusIndicator live="polite" tone={result?.state === 'ok' ? 'success' : 'info'}>
+        {result?.message ?? null}
+      </StatusIndicator>
     </Stack>
   );
 }

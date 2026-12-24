@@ -1,11 +1,3 @@
-/* The plugin glyph sits beside the section title as one heading line. */
-.heading {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--snui-space-3);
-  min-width: 0;
-}
-
 .icon {
   display: grid;
   place-items: center;
@@ -13,7 +5,7 @@
   height: var(--snui-control-min-height);
   flex: 0 0 auto;
   border-radius: var(--snui-radius-md);
-  background: var(--snui-color-surface-raised);
+  background: var(--snui-color-neutral-subtle);
   color: var(--snui-color-text-muted);
 }
 

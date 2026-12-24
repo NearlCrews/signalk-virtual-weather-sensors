@@ -3,6 +3,7 @@ import {
   LiveRegion,
   Metric,
   MetricGrid,
+  RELATIVE_AGE_EN,
   RelativeAge,
   Section,
   StatusIndicator,
@@ -22,12 +23,8 @@ const STALE_TONE_LABEL = 'Possibly out of date';
 // language of the sentence around it rather than following the browser locale:
 // a relative age and a grouping separator cannot disagree with the English
 // wording they sit in. The age wording itself is the library default.
-const PANEL_LOCALE = 'en';
-
-const AGE_OPTIONS = { locale: PANEL_LOCALE } as const;
-
 function count(value: number | undefined): string {
-  return value === undefined ? NA : value.toLocaleString(PANEL_LOCALE);
+  return value === undefined ? NA : value.toLocaleString(RELATIVE_AGE_EN.locale);
 }
 
 function WeatherGlyph(): React.ReactElement {
@@ -131,20 +128,18 @@ export default function StatusDashboard({
 
   return (
     <Section
-      title={
-        <span className={styles.heading}>
-          <span className={styles.icon} aria-hidden="true">
-            <WeatherGlyph />
-          </span>
-          {PLUGIN_DISPLAY_NAME}
+      leading={
+        <span className={styles.icon} aria-hidden="true">
+          <WeatherGlyph />
         </span>
       }
+      title={PLUGIN_DISPLAY_NAME}
       description={meta}
       actions={<StatusIndicator tone={tone}>{stateLabel}</StatusIndicator>}
     >
       {stale ? (
         <StatusIndicator tone="warning">
-          Updated <RelativeAge since={lastUpdatedMs} options={AGE_OPTIONS} />
+          Updated <RelativeAge since={lastUpdatedMs} options={RELATIVE_AGE_EN} />
         </StatusIndicator>
       ) : null}
       {/*

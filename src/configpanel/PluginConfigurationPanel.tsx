@@ -1,5 +1,5 @@
 import type * as React from 'react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import {
   Banner,
@@ -7,6 +7,7 @@ import {
   NumberField,
   PanelShell,
   Stack,
+  useFieldValidity,
   useResetDrafts,
   useUnsavedChangesGuard,
 } from 'signalk-nearlcrews-ui';
@@ -31,9 +32,6 @@ interface Props {
 }
 
 type SectionKey = 'apiKey' | 'cadence' | 'notifications';
-
-/** Cadence fields whose live validation blocks Save while a draft is invalid. */
-type CadenceField = 'updateFrequency' | 'emissionInterval' | 'dailyApiQuota';
 
 /** Heading of the cadence section, named once so the Save bar cannot point at a heading that no longer exists. */
 const CADENCE_SECTION_TITLE = 'Fetch and emission cadence';
@@ -79,22 +77,10 @@ function WeatherPanel({ configuration, save }: Props): React.ReactElement {
     cadence: false,
     notifications: false,
   });
-  const [invalidCadenceFields, setInvalidCadenceFields] = useState<ReadonlySet<CadenceField>>(
-    () => new Set()
-  );
+  const cadenceValidity = useFieldValidity();
   const resetDrafts = useResetDrafts();
   const apiKeyRef = useRef<HTMLInputElement>(null);
   const baseUrlRef = useRef<HTMLInputElement>(null);
-
-  const setCadenceValidity = useCallback((field: CadenceField, valid: boolean): void => {
-    setInvalidCadenceFields((previous) => {
-      if (previous.has(field) === !valid) return previous;
-      const next = new Set(previous);
-      if (valid) next.delete(field);
-      else next.add(field);
-      return next;
-    });
-  }, []);
 
   useUnsavedChangesGuard(dirty);
 
@@ -117,16 +103,6 @@ function WeatherPanel({ configuration, save }: Props): React.ReactElement {
   }, [firstRun]);
 
   const src = deriveSourceState(form);
-
-  // Only a field the panel is actually rendering can block Save. The quota
-  // field shows while AccuWeather is in play and NumberField reports validity
-  // on transitions, never from an unmount, so an invalid draft the operator can
-  // no longer see would otherwise keep Save blocked from off screen. Derived
-  // from what is on screen rather than reconciled by an effect, so a future
-  // conditionally-rendered cadence field needs no matching release.
-  const saveBlockedOnCadence = [...invalidCadenceFields].some(
-    (field) => field !== 'dailyApiQuota' || src.accuWeatherInPlay
-  );
 
   const handleSave = (): React.RefObject<HTMLInputElement | null> | undefined => {
     const blocker = doSave();
@@ -216,6 +192,7 @@ function WeatherPanel({ configuration, save }: Props): React.ReactElement {
       >
         <Stack gap={4}>
           <NumberField
+            {...cadenceValidity.register('updateFrequency')}
             label="Weather update frequency"
             unit="minutes"
             integer
@@ -223,7 +200,6 @@ function WeatherPanel({ configuration, save }: Props): React.ReactElement {
             max={CONFIG_DEFAULTS.UPDATE_FREQUENCY_MAX}
             value={form.updateFrequency}
             onValueChange={(value) => setField('updateFrequency', value)}
-            onValidityChange={(valid) => setCadenceValidity('updateFrequency', valid)}
             errorLive="polite"
             description={
               src.accuWeatherInPlay
@@ -233,6 +209,7 @@ function WeatherPanel({ configuration, save }: Props): React.ReactElement {
           />
 
           <NumberField
+            {...cadenceValidity.register('emissionInterval')}
             label="Broadcast interval"
             unit="seconds"
             integer
@@ -240,13 +217,13 @@ function WeatherPanel({ configuration, save }: Props): React.ReactElement {
             max={CONFIG_DEFAULTS.EMISSION_INTERVAL_MAX}
             value={form.emissionInterval}
             onValueChange={(value) => setField('emissionInterval', value)}
-            onValidityChange={(valid) => setCadenceValidity('emissionInterval', valid)}
             errorLive="polite"
             description="How often the cached weather payload is re-emitted to the Signal K bus. This is independent of the weather fetch cadence."
           />
 
           {src.accuWeatherInPlay ? (
             <NumberField
+              {...cadenceValidity.register('dailyApiQuota')}
               label="Daily API call quota"
               unit="calls per 24 hours"
               integer
@@ -254,7 +231,6 @@ function WeatherPanel({ configuration, save }: Props): React.ReactElement {
               max={CONFIG_DEFAULTS.DAILY_API_QUOTA_MAX}
               value={form.dailyApiQuota}
               onValueChange={(value) => setField('dailyApiQuota', value)}
-              onValidityChange={(valid) => setCadenceValidity('dailyApiQuota', valid)}
               errorLive="polite"
               description={`At ${Math.round(QUOTA_WARN_RATIO * 100)}% usage the panel warns. At 100%, fetches pause until the rolling window drops. Set 0 for no cap. Applies to AccuWeather only.`}
             />
@@ -284,7 +260,7 @@ function WeatherPanel({ configuration, save }: Props): React.ReactElement {
         saving={saving}
         unconfigured={configuration === undefined}
         saveRequestedAt={saveRequestedAt}
-        invalidMessage={saveBlockedOnCadence ? INVALID_CADENCE_MESSAGE : null}
+        invalidMessage={cadenceValidity.valid ? null : INVALID_CADENCE_MESSAGE}
         outcome={outcome}
         labels={{ saving: SAVING_MESSAGE }}
         onSave={handleSave}

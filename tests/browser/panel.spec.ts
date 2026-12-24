@@ -1,14 +1,24 @@
 import { AxeBuilder } from '@axe-core/playwright';
 import { expect, type Page, test } from '@playwright/test';
-import packageJson from '../../package.json' with { type: 'json' };
-
-const EXPECTED_UI_VERSION = packageJson.devDependencies['signalk-nearlcrews-ui'];
+import {
+  PACKAGE_VERSION,
+  PANEL_LABEL_DEFAULTS,
+  THEME_STORAGE_KEY,
+  type ThemeChoice,
+} from 'signalk-nearlcrews-ui';
 
 /** The Save button. Exact, so it can never resolve to a sibling whose name starts with Save. */
-const saveButton = (page: Page) => page.getByRole('button', { name: 'Save', exact: true });
+const saveButton = (page: Page) =>
+  page.getByRole('button', { name: PANEL_LABEL_DEFAULTS.saveActionBar.save, exact: true });
 
 /** The AccuWeather key input, named exactly for the same reason. */
 const apiKeyField = (page: Page) => page.getByRole('textbox', { name: 'API key', exact: true });
+
+/** One theme option inside the shared theme toggle, found by its choice value. */
+const themeOption = (page: Page, choice: ThemeChoice) =>
+  page
+    .getByRole('radiogroup', { name: PANEL_LABEL_DEFAULTS.themeToggle.label })
+    .locator(`[data-snui-theme-choice="${choice}"]`);
 
 async function expectSaveBlockedAt(page: Page, fieldName: string): Promise<void> {
   await saveButton(page).click();
@@ -27,7 +37,7 @@ test.beforeEach(async ({ page }) => {
 test('loads the production remote and never saves a stale number', async ({ page }) => {
   await expect(page.locator('[data-snui-root]')).toHaveAttribute(
     'data-snui-version',
-    EXPECTED_UI_VERSION
+    PACKAGE_VERSION
   );
   await page.getByRole('button', { name: /Fetch and emission cadence/ }).click();
 
@@ -113,7 +123,7 @@ test('keeps an edit made during the status check dirty and visible', async ({ pa
   // the outcome of the request that preceded it.
   const actionBar = page.locator('[data-snui-action-bar]');
   await expect(save).not.toHaveAttribute('aria-busy', 'true', { timeout: 5_000 });
-  await expect(actionBar).toContainText('Unsaved changes');
+  await expect(actionBar).toContainText(PANEL_LABEL_DEFAULTS.saveActionBar.unsaved);
   await expect(actionBar).not.toContainText('Current plugin status');
   await expect(save).toBeEnabled();
 });
@@ -122,9 +132,8 @@ test('uses Match Admin for a fresh profile without persisting an implicit choice
   page,
 }) => {
   const root = page.locator('[data-snui-root]');
-  const themeGroup = page.getByRole('radiogroup', { name: 'Panel theme' });
-  const light = themeGroup.getByRole('radio', { name: 'Light' });
-  const auto = themeGroup.getByRole('radio', { name: 'Match Admin' });
+  const light = themeOption(page, 'light');
+  const auto = themeOption(page, 'auto');
 
   await expect(root).not.toHaveAttribute('data-snui-theme');
   await expect(root).toHaveCSS('background-color', 'rgb(244, 246, 248)');
@@ -133,10 +142,13 @@ test('uses Match Admin for a fresh profile without persisting an implicit choice
   await expect(light).not.toBeChecked();
   await expect(light).toHaveAttribute('tabindex', '-1');
   expect(
-    await page.evaluate(() => ({
-      legacy: localStorage.getItem('svws-theme'),
-      shared: localStorage.getItem('signalk-nearlcrews-ui.theme.v1'),
-    }))
+    await page.evaluate(
+      (storageKey) => ({
+        legacy: localStorage.getItem('svws-theme'),
+        shared: localStorage.getItem(storageKey),
+      }),
+      THEME_STORAGE_KEY
+    )
   ).toEqual({ legacy: null, shared: null });
 });
 
@@ -145,14 +157,13 @@ test('keeps Match Admin light without a host marker and lets Match device follow
 }) => {
   await page.emulateMedia({ colorScheme: 'dark' });
   const root = page.locator('[data-snui-root]');
-  const themeGroup = page.getByRole('radiogroup', { name: 'Panel theme' });
 
-  await themeGroup.getByRole('radio', { name: 'Match Admin' }).click();
+  await themeOption(page, 'auto').click();
   await expect(root).not.toHaveAttribute('data-snui-theme');
   await expect(root).toHaveCSS('background-color', 'rgb(244, 246, 248)');
   await expect(root).toHaveCSS('color', 'rgb(24, 32, 44)');
 
-  await themeGroup.getByRole('radio', { name: 'Match device' }).click();
+  await themeOption(page, 'system').click();
   await expect(root).toHaveAttribute('data-snui-theme', 'system');
   await expect(root).toHaveCSS('background-color', 'rgb(16, 19, 28)');
   await expect(root).toHaveCSS('color', 'rgb(245, 247, 250)');
@@ -193,7 +204,7 @@ test('reveals an API key without losing its value, focus, or selection', async (
     })
   ).toEqual([5, 12]);
 
-  await page.getByRole('button', { name: 'Hide' }).click();
+  await page.getByRole('button', { name: /^Hide/ }).click();
   await expect(apiKey).toHaveAttribute('type', 'password');
   await expect(apiKey).toBeFocused();
 });
@@ -396,32 +407,29 @@ test('blocks a keyless merge when every selected provider needs a key', async ({
 });
 
 test('ignores the retired legacy preference and supports every theme', async ({ page }) => {
-  await page.evaluate(() => {
-    localStorage.removeItem('signalk-nearlcrews-ui.theme.v1');
+  await page.evaluate((storageKey) => {
+    localStorage.removeItem(storageKey);
     localStorage.setItem('svws-theme', 'night');
-  });
+  }, THEME_STORAGE_KEY);
   await page.reload();
   await expect(page.locator('body')).toHaveAttribute('data-fixture-ready', 'true');
   await expect(page.locator('[data-snui-root]')).not.toHaveAttribute('data-snui-theme');
-  await expect(page.getByRole('radio', { name: 'Match Admin' })).toBeChecked();
+  await expect(themeOption(page, 'auto')).toBeChecked();
   expect(
-    await page.evaluate(() => ({
-      legacy: localStorage.getItem('svws-theme'),
-      shared: localStorage.getItem('signalk-nearlcrews-ui.theme.v1'),
-    }))
+    await page.evaluate(
+      (storageKey) => ({
+        legacy: localStorage.getItem('svws-theme'),
+        shared: localStorage.getItem(storageKey),
+      }),
+      THEME_STORAGE_KEY
+    )
   ).toEqual({ legacy: 'night', shared: null });
 
-  const themeGroup = page.getByRole('radiogroup', { name: 'Panel theme' });
-  for (const [label, value] of [
-    ['Match device', 'system'],
-    ['Light', 'light'],
-    ['Dark', 'dark'],
-    ['Night', 'night'],
-  ] as const) {
-    await themeGroup.getByRole('radio', { name: label }).click();
-    await expect(page.locator('[data-snui-root]')).toHaveAttribute('data-snui-theme', value);
+  for (const choice of ['system', 'light', 'dark', 'night'] as const) {
+    await themeOption(page, choice).click();
+    await expect(page.locator('[data-snui-root]')).toHaveAttribute('data-snui-theme', choice);
   }
-  await themeGroup.getByRole('radio', { name: 'Match Admin' }).click();
+  await themeOption(page, 'auto').click();
   await expect(page.locator('[data-snui-root]')).not.toHaveAttribute('data-snui-theme');
 });
 
@@ -429,25 +437,18 @@ test('has no Axe findings in every theme', async ({ page, browserName, isMobile 
   test.setTimeout(180_000);
   test.skip(browserName !== 'chromium' || isMobile, 'One Chromium pass covers computed colors.');
   const root = page.locator('[data-snui-root]');
-  const themeGroup = page.getByRole('radiogroup', { name: 'Panel theme' });
   await page.addStyleTag({ content: '* { transition: none !important; }' });
 
-  for (const [label, value] of [
-    ['Match Admin', null],
-    ['Match device', 'system'],
-    ['Light', 'light'],
-    ['Dark', 'dark'],
-    ['Night', 'night'],
-  ] as const) {
-    await themeGroup.getByRole('radio', { name: label }).click();
-    if (value === null) {
+  for (const choice of ['auto', 'system', 'light', 'dark', 'night'] as const) {
+    await themeOption(page, choice).click();
+    if (choice === 'auto') {
       await expect(root).not.toHaveAttribute('data-snui-theme');
     } else {
-      await expect(root).toHaveAttribute('data-snui-theme', value);
+      await expect(root).toHaveAttribute('data-snui-theme', choice);
     }
     expect(
       (await new AxeBuilder({ page }).include('[data-snui-root]').analyze()).violations,
-      `${label} theme`
+      `${choice} theme`
     ).toEqual([]);
   }
 });
@@ -658,10 +659,10 @@ test('shows a compatibility message when native CSS scope is unavailable', async
   await page.goto('/?unsupported-css-scope');
   await expect(page.locator('body')).toHaveAttribute('data-fixture-ready', 'true');
   await expect(page.locator('[data-browser-compatibility-message]')).toContainText(
-    'Browser update required'
+    PANEL_LABEL_DEFAULTS.unsupportedBrowser.title
   );
   await expect(page.locator('[data-browser-compatibility-message]')).toContainText(
-    'Update the browser, or the app that opens Signal K Admin'
+    PANEL_LABEL_DEFAULTS.unsupportedBrowser.description
   );
   await expect(page.locator('[data-snui-root]')).toHaveCount(0);
   await expect(page.locator('style[data-snui-styles]')).toHaveCount(0);

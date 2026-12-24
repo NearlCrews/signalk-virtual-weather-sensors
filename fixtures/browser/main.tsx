@@ -1,40 +1,10 @@
 import * as React from 'react';
 import * as ReactDOM from 'react-dom';
 import { createRoot } from 'react-dom/client';
+import { createHostShareScope, loadPanelRemote } from 'signalk-nearlcrews-ui/host-harness';
 import type { PluginConfiguration } from '../../src/types/config.js';
 
 declare const __REMOTE_URL__: string;
-
-interface PanelProps {
-  configuration?: Partial<PluginConfiguration> | undefined;
-  save: (configuration: PluginConfiguration) => void;
-}
-
-interface RemoteContainer {
-  get(module: string): Promise<() => { default: React.ComponentType<PanelProps> }>;
-  init(scope: ShareScope): Promise<void> | void;
-}
-
-interface ShareScope {
-  readonly react: Record<
-    string,
-    {
-      readonly eager: boolean;
-      readonly from: string;
-      readonly get: () => Promise<() => typeof React>;
-      readonly loaded: boolean;
-    }
-  >;
-  readonly 'react-dom': Record<
-    string,
-    {
-      readonly eager: boolean;
-      readonly from: string;
-      readonly get: () => Promise<() => typeof ReactDOM>;
-      readonly loaded: boolean;
-    }
-  >;
-}
 
 const parameters = new URLSearchParams(window.location.search);
 const unconfigured = parameters.has('unconfigured');
@@ -95,25 +65,6 @@ window.fetch = async (input, init): Promise<Response> => {
   return jsonResponse({ error: `Unhandled fixture request: ${url.pathname}` }, 404);
 };
 
-const shareScope: ShareScope = {
-  react: {
-    [React.version]: {
-      eager: true,
-      from: 'virtual-weather-sensors-browser-fixture',
-      get: () => Promise.resolve(() => React),
-      loaded: true,
-    },
-  },
-  'react-dom': {
-    [ReactDOM.version]: {
-      eager: true,
-      from: 'virtual-weather-sensors-browser-fixture',
-      get: () => Promise.resolve(() => ReactDOM),
-      loaded: true,
-    },
-  },
-};
-
 const initialConfiguration: PluginConfiguration = {
   weatherProvider: parameters.has('screenshot') ? 'accuweather' : 'open-meteo',
   weatherMode: 'single',
@@ -137,20 +88,27 @@ const initialConfiguration: PluginConfiguration = {
 } as PluginConfiguration;
 
 try {
-  const container = (await import(/* @vite-ignore */ __REMOTE_URL__)) as RemoteContainer;
-  await container.init(shareScope);
+  const container = await loadPanelRemote({
+    packageName: 'signalk-virtual-weather-sensors',
+    type: 'module',
+    url: __REMOTE_URL__,
+  });
+  await container.init(createHostShareScope(React, ReactDOM));
   const factory = await container.get('./PluginConfigurationPanel');
+  if (!factory) {
+    throw new Error('Panel remote did not expose ./PluginConfigurationPanel.');
+  }
   const Panel = factory().default;
   const rootElement = document.querySelector('#root');
   if (!(rootElement instanceof HTMLElement)) throw new Error('Fixture root is missing.');
 
   function HostFixture(): React.ReactElement {
-    const [configuration, setConfiguration] = React.useState<PluginConfiguration | undefined>(
+    const [configuration, setConfiguration] = React.useState<unknown>(
       unconfigured ? undefined : initialConfiguration
     );
     const saveAttempts = React.useRef(0);
 
-    const save = (nextConfiguration: PluginConfiguration): void => {
+    const save = (nextConfiguration: unknown): void => {
       saveAttempts.current += 1;
       document.body.dataset.saveAttemptCount = String(saveAttempts.current);
       if (failFirstSave && saveAttempts.current === 1) {
