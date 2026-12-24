@@ -37,7 +37,6 @@ describe('mapHourlyToForecasts', () => {
     expect(f?.outside?.dewPointTemperature).toBeCloseTo(283.15, 2);
     expect(f?.outside?.feelsLikeTemperature).toBeCloseTo(295.15, 2);
     expect(f?.outside?.relativeHumidity).toBeCloseTo(0.5, 5);
-    expect(f?.outside?.absoluteHumidity).toBeGreaterThan(0);
     expect(f?.outside?.horizontalVisibility).toBe(16000);
     expect(f?.outside?.uvIndex).toBe(4);
     expect(f?.outside?.cloudCover).toBeCloseTo(0.4, 5);
@@ -69,9 +68,7 @@ describe('mapHourlyToForecasts', () => {
     } as unknown as AccuWeatherHourlyForecast;
     const [f] = mapHourlyToForecasts([noTemp]);
     expect(f?.outside?.temperature).toBeUndefined();
-    // absoluteHumidity needs temperature, so it drops too; relativeHumidity stays.
     expect(f?.outside?.relativeHumidity).toBeCloseTo(0.5, 5);
-    expect(f?.outside?.absoluteHumidity).toBeUndefined();
   });
 
   it('does not set precipitationType when HasPrecipitation is false', () => {

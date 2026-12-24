@@ -2,13 +2,11 @@
  * Shared SK v2 Weather API envelope helpers: wind-block assembly and outside-block
  * assembly. The wind builder is shared by every provider mapper so the m/s
  * conversion and the [0, 2pi) direction normalization live in one place. The
- * outside builder is shared so the conditional-spread pattern and absoluteHumidity
- * derivation live in one place. Speeds are m/s here; a provider whose source is
+ * outside builder is shared so the conditional-spread pattern lives in one place. Speeds are m/s here; a provider whose source is
  * km/h converts before calling (see WeatherProviderMapper.buildWind).
  */
 import type { WeatherData as SKWeatherData } from '@signalk/server-api';
 import {
-  calculateAbsoluteHumidity,
   degreesToRadians,
   normalizeAngle0To2Pi,
   normalizeIsoTimestamp,
@@ -32,22 +30,18 @@ export interface SkOutsideInputs {
 }
 
 /**
- * Build the SK v2 `outside` block from SI values, omitting absent fields and
- * deriving `absoluteHumidity` when both temperature and relative humidity are
- * present. Callers do their own provider-specific unit conversion and hand SI
- * values here, so the assembly and the humidity derivation live in one place.
+ * Build the SK v2 `outside` block from SI values, omitting absent fields.
+ * Callers do their own provider-specific unit conversion and hand SI values
+ * here. `absoluteHumidity` is left out: the server's Weather API defines it as a
+ * ratio, not as the kg/m3 the plugin derives, so a client that follows the
+ * definition would misread it. The Signal K path carries the derived value.
  */
 export function buildSkOutsideSI(v: SkOutsideInputs): SKOutside {
   return {
     ...(v.temperatureK !== undefined && { temperature: v.temperatureK }),
     ...(v.dewPointK !== undefined && { dewPointTemperature: v.dewPointK }),
     ...(v.feelsLikeK !== undefined && { feelsLikeTemperature: v.feelsLikeK }),
-    ...(v.rhRatio !== undefined && {
-      relativeHumidity: v.rhRatio,
-      ...(v.temperatureK !== undefined && {
-        absoluteHumidity: calculateAbsoluteHumidity(v.temperatureK, v.rhRatio),
-      }),
-    }),
+    ...(v.rhRatio !== undefined && { relativeHumidity: v.rhRatio }),
     ...(v.pressurePa !== undefined && { pressure: v.pressurePa }),
     ...(v.visibilityM !== undefined && { horizontalVisibility: v.visibilityM }),
     ...(v.cloudCover !== undefined && { cloudCover: v.cloudCover }),

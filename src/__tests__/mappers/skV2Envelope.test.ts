@@ -18,7 +18,7 @@ describe('buildWindFromMs', () => {
 });
 
 describe('buildSkOutsideSI', () => {
-  it('spreads present SI fields and derives absoluteHumidity from temperature and humidity', () => {
+  it('spreads present SI fields', () => {
     const out = buildSkOutsideSI({
       temperatureK: 293.15,
       rhRatio: 0.5,
@@ -29,12 +29,14 @@ describe('buildSkOutsideSI', () => {
     expect(out.relativeHumidity).toBeCloseTo(0.5, 5);
     expect(out.pressure).toBeCloseTo(101300, 0);
     expect(out.cloudCover).toBeCloseTo(0.25, 5);
-    expect(typeof out.absoluteHumidity).toBe('number');
   });
-  it('omits absent fields and omits absoluteHumidity when temperature is missing', () => {
+  it('leaves absoluteHumidity out, because the server defines it as a ratio and not a mass', () => {
+    const out = buildSkOutsideSI({ temperatureK: 293.15, rhRatio: 0.5 });
+    expect(Object.keys(out)).toEqual(['temperature', 'relativeHumidity']);
+  });
+  it('omits absent fields', () => {
     const out = buildSkOutsideSI({ rhRatio: 0.5 });
     expect(out.relativeHumidity).toBeCloseTo(0.5, 5);
-    expect(out.absoluteHumidity).toBeUndefined();
     expect(out.temperature).toBeUndefined();
     expect(Object.keys(out)).toEqual(['relativeHumidity']);
   });
@@ -53,7 +55,5 @@ describe('buildSkOutsideSI', () => {
     expect(out.dewPointTemperature).toBeCloseTo(285.0, 5);
     expect(out.uvIndex).toBeCloseTo(5.4, 5);
     expect(out.horizontalVisibility).toBeCloseTo(12000, 0);
-    // absoluteHumidity is derived because both temperatureK and rhRatio are present.
-    expect(typeof out.absoluteHumidity).toBe('number');
   });
 });

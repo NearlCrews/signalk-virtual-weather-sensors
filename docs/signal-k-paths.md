@@ -286,7 +286,6 @@ it.
 | `outside.dewPointTemperature` | K | Dew point |
 | `outside.feelsLikeTemperature` | K | AccuWeather RealFeel |
 | `outside.relativeHumidity` | ratio (0 to 1) | Relative humidity |
-| `outside.absoluteHumidity` | kg/m3 | Calculated absolute humidity |
 | `outside.horizontalVisibility` | m | Visibility distance |
 | `outside.uvIndex` | (unitless) | WHO solar UV scale |
 | `outside.cloudCover` | ratio (0 to 1) | Cloud coverage |
