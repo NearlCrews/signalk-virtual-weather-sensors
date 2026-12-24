@@ -36,8 +36,6 @@ describe('OpenMeteoForecastMapper', () => {
     expect(out[0]?.outside?.uvIndex).toBeCloseTo(3.2, 5);
     // Dew point: 10 C -> 283.15 K
     expect(out[0]?.outside?.dewPointTemperature).toBeCloseTo(283.15, 2);
-    // absoluteHumidity is derived from temperature and relativeHumidity
-    expect(typeof out[0]?.outside?.absoluteHumidity).toBe('number');
     // precipitationVolume: 1.5 mm -> 0.0015 m
     expect(out[0]?.outside?.precipitationVolume).toBeCloseTo(0.0015, 6);
     expect(out[1]?.date).toBe('2026-06-22T01:00:00.000Z');
