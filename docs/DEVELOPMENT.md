@@ -12,7 +12,7 @@ for publication steps.
 - Signal K: server 2.x with `@signalk/server-api` 2.24 or newer for Weather API
   registration
 - Panel host: Signal K admin UI 2.27 or newer with React 19.2
-- Panel browser: Chromium or Edge 118+, Firefox 146+, or Safari 17.4+
+- Panel browser: Chromium or Edge 124+, Firefox 146+, or Safari 17.5+
 
 The custom panel requires native CSS `@scope`. Unsupported browsers receive a
 compatibility message. Admin builds without custom panel support use the

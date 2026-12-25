@@ -3,6 +3,31 @@
 Full reference for every path, NMEA 2000 PGN, and notification the plugin emits.
 For an overview and installation, see the [README](../README.md).
 
+## Configuration
+
+| Setting | Description | Default | Range |
+| --- | --- | --- | --- |
+| Provider | Open-Meteo (keyless), Met.no (keyless), or AccuWeather (requires key, adds RealFeel, pressure tendency, precipitation type, and cloud ceiling). Sets priority and forecast source in merge mode. | Open-Meteo | Open-Meteo, Met.no, or AccuWeather |
+| Provider mode | Single source, or blend available providers into `vws-merged`. | Single source | Single or Merge |
+| API key | Required when single mode selects AccuWeather. Enables AccuWeather in merge mode. Concealed by default with Show and Hide controls. | none | n/a |
+| Open-Meteo base URL | Optional custom endpoint for self-hosted or paid Open-Meteo plans. | none | n/a |
+| Emit sea state | Adds keyless Open-Meteo Marine data on `environment.water.*` and `environment.current` (coastal and offshore only). | off | boolean |
+| Weather update frequency | Minutes between fetches. Under AccuWeather, each fetch uses one call plus one location lookup per day stationary (up to 49/day at 30 min) or per new 1 km cell underway (up to 96/day). | 30 | 1 to 60 |
+| Broadcast Interval | Seconds between cached delta re-emissions for NMEA 2000 listeners (retains the original observation timestamp). | 5 | 1 to 60 |
+| Daily API call quota | Rolling 24-hour cap on AccuWeather calls whenever it participates. Set to 0 to disable. Open-Meteo and Met.no are uncapped. | 50 | 0 to 1000 |
+| Severe-weather notifications | Master toggle plus per-category sub-toggles (wind, visibility, heat, cold, and severe conditions). | master off, sub-toggles on | boolean |
+| Optional visual warnings | Set thresholds in **Severe-weather notifications** for pressure fall, waves, swell, short periods, and instrument comparisons. | off | 0 disables each limit |
+
+Theme selection uses `Match Admin` (follows an explicit host theme, otherwise Light) or `Match device` (follows OS preference), plus direct Light, Dark, and Night choices.
+
+## Outputs and integrations
+
+The plugin sends Signal K deltas. To send wind, temperature, humidity, pressure,
+and alerts to NMEA 2000 displays, pair it with
+[NMEA 2000 Emitter Cannon](https://github.com/NearlCrews/signalk-nmea2000-emitter-cannon).
+The Weather API advertises `weather` under `/signalk/v2/features`.
+AccuWeather forecasts count toward the rolling 24-hour quota. Warnings need no key.
+
 ## Path namespaces
 
 Paths marked **canonical** are defined in the
