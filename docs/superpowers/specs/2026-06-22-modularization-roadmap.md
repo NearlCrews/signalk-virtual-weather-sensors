@@ -112,7 +112,7 @@ multiply.
 
 ### Land with or just before Plan 3 (merge engine)
 
-7. **[Medium] Panel: guard `formsEqual` and add a section registry.** `formsEqual`
+- **7.** **[Medium] Panel: guard `formsEqual` and add a section registry.** `formsEqual`
    (`usePanelConfig.ts:70`) lists every field by hand, so a new field is a silent
    dirty-tracking bug; add a `satisfies Array<keyof PanelFormState>` key list or a
    generic key-walk. Derive `SectionKey` from a `SECTION_KEYS` const rather than the
@@ -121,7 +121,7 @@ multiply.
    registry entry, one component) instead of three edits in the root plus a
    silent-bug trap.
 
-8. **[Medium] Extract `StatusBannerFormatter` and `ApparentWindEnhancer` from
+- **8.** **[Medium] Extract `StatusBannerFormatter` and `ApparentWindEnhancer` from
    `WeatherService`, and read the active provider name in banners.** The banner and
    quota string assembly (`WeatherService.ts:379-463`) and the apparent-wind vector
    logic (`WeatherService.ts:717-847`) are cohesive units that do not belong in the
@@ -132,7 +132,7 @@ multiply.
 
 ### High-leverage god-file split (do opportunistically, ideally before Plan 3 adds more)
 
-9. **[High] Split `index.ts` (1096 lines) by responsibility.** Extract
+- **9.** **[High] Split `index.ts` (1096 lines) by responsibility.** Extract
    `src/plugin/schema.ts` (the rjsf schema and uiSchema, `index.ts:193-335`, and
    generate the notifications block from `notifications-shared.ts` instead of
    hand-listing it), `src/plugin/panelRoutes.ts` (the two REST routes, the rate
@@ -145,7 +145,7 @@ multiply.
 
 ### Follow-on (when triggered)
 
-10. **[Medium] Extract `RollingRequestWindow`, `LocationKeyCache`, and the HTTP
+- **10.** **[Medium] Extract `RollingRequestWindow`, `LocationKeyCache`, and the HTTP
     client from `AccuWeatherService`.** The 24-bucket quota window
     (`AccuWeatherService.ts:264,1192`), the location-key cache
     (`AccuWeatherService.ts:245,743`), and the retry/backoff/Retry-After client
@@ -155,13 +155,13 @@ multiply.
     a future keyed provider reuses this machinery instead of forking the service;
     `AccuWeatherService` shrinks to a ~300-line orchestrator.
 
-11. **[Medium] Make `sanitizeNotifications` iterate `NOTIFICATION_BAND_KEYS`**
+- **11.** **[Medium] Make `sanitizeNotifications` iterate `NOTIFICATION_BAND_KEYS`**
     (`validation.ts:267`), and **widen the notifier input contract**
     (`WeatherNotifier.ts:384`) before any marine or sea-state band. Payoff: a new
     band cannot drift from the shared registry, and a marine-driven band becomes a
     table edit rather than a seam change.
 
-12. **[Low] Split `validation.ts` (563 lines)** into `validation/config.ts`,
+- **12.** **[Low] Split `validation.ts` (563 lines)** into `validation/config.ts`,
     `validation/accuweather.ts`, and `validation/nmea2000.ts` behind a barrel when
     Plan 2 adds Open-Meteo response validation. **[Low] Panel polish:**
     `StatusDashboard` takes a `stats` array prop for Plan 2's new cards, the
