@@ -447,7 +447,7 @@ export class WeatherNotifier {
   private readonly config: NotificationsConfig;
   private readonly logger: Logger;
   /**
-   * State and message PUBLISHED per notification path; absent until the path
+   * Published state and last confirmed message per notification path; absent until the path
    * has been published at least once. Only the recorder handed back by an
    * evaluation writes here, and only once the caller confirms the transitions
    * reached the bus. One entry per path rather than two parallel maps, so a
@@ -488,9 +488,8 @@ export class WeatherNotifier {
    * sees the underlying condition rather than just the code-derived label.
    * Empty array is the common case: no enabled band transitioned this tick.
    *
-   * Timestamps and per-band message strings are computed lazily inside
-   * `maybeTransition`: when no band transitions (the steady-state norm) the
-   * notifier allocates nothing.
+   * Active bands retain the latest readings for the next stale marker.
+   * Unchanged states do not generate another alert.
    *
    * The returned transitions are NOT recorded as published until the caller
    * calls the evaluation's `commit`. Call it once the delta has reached the bus.
@@ -498,10 +497,6 @@ export class WeatherNotifier {
   public evaluate(data: WeatherData): NotificationEvaluation {
     const states = new Map<string, PublishedNotification>();
     this.pending = null;
-    // Fresh data has arrived, so any staleness marker on the active bands is
-    // superseded by this evaluation and a later stale edge should re-mark.
-    this.staleMarked = false;
-
     if (!this.config.enabled) {
       return this.primed ? { transitions: [], commit: () => {} } : this.clearAll();
     }
@@ -538,7 +533,8 @@ export class WeatherNotifier {
    */
   private seal(
     transitions: PathValue[],
-    states: Map<string, PublishedNotification>
+    states: Map<string, PublishedNotification>,
+    stale = false
   ): NotificationEvaluation {
     const sealed: PendingEvaluation = { states };
     this.pending = sealed;
@@ -547,7 +543,8 @@ export class WeatherNotifier {
       commit: () => {
         if (this.pending !== sealed) return;
         for (const [path, entry] of sealed.states) this.published.set(path, entry);
-        this.primed = true;
+        this.staleMarked = stale;
+        if (!stale) this.primed = true;
         this.pending = null;
       },
     };
@@ -555,7 +552,7 @@ export class WeatherNotifier {
 
   /**
    * Re-emit every active band with a staleness marker appended to its message,
-   * once per stale episode. Returns an empty array when no band is active or
+   * once per stale episode. Returns no transitions when no band is active or
    * when the marker has already been applied since the last fresh evaluation.
    *
    * Emission stops while data is stale, which is the safe direction (a
@@ -565,8 +562,8 @@ export class WeatherNotifier {
    * subscribed to `notifications.environment.*` could not tell a live gale
    * from one last confirmed 90 minutes ago; the marker closes that.
    */
-  public markStale(ageLabel: string): PathValue[] {
-    if (this.staleMarked) return [];
+  public markStale(ageLabel: string): NotificationEvaluation {
+    if (this.staleMarked) return { transitions: [], commit: () => {} };
     const suffix = ` (${ageLabel})`;
     // One instant and one budget for the whole batch: the bands are marked by
     // a single edge, so they should not carry timestamps a millisecond apart.
@@ -586,8 +583,7 @@ export class WeatherNotifier {
     }
     // Latch even with nothing to emit, so a stale episode with no active band
     // does not re-scan `published` on every emission tick.
-    this.staleMarked = true;
-    return out;
+    return this.seal(out, new Map(), true);
   }
 
   /**
@@ -605,7 +601,7 @@ export class WeatherNotifier {
 
   /**
    * True while a stale episode still needs its marker delta. {@link markStale}
-   * latches after the first call, so the caller reads the data age and formats
+   * latches after the first committed publication, so the caller reads the data age and formats
    * the age label only on the tick that will actually emit something, not on
    * every tick of an outage that can last hours.
    */
@@ -731,8 +727,7 @@ export class WeatherNotifier {
    * notification a previous plugin instance left latched. Disabled categories
    * are explicitly evaluated as normal so configuration changes also clear them.
    *
-   * The message producer and the transition timestamp are computed lazily so
-   * the steady-state case allocates no strings.
+   * Only transitions need a timestamp.
    */
   private maybeTransition(
     path: string,
@@ -748,10 +743,14 @@ export class WeatherNotifier {
       sink.states.set(path, { state: desired, message: '' });
       return;
     }
-    if (prior === desired) return;
+    // Recovery must remove the stale suffix even if the hazard persists.
+    if (prior === desired && desired === 'normal') return;
 
+    // Retain the last confirmed readings for a future stale marker even if
+    // the band has not changed since the original alert.
     const capped = capForChartplotter(message());
     sink.states.set(path, { state: desired, message: capped });
+    if (prior === desired && !this.staleMarked) return;
     const value: NotificationValue = {
       state: desired,
       method: methodsFor(desired),

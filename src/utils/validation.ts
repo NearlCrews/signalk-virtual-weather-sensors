@@ -19,6 +19,7 @@ import {
   DEFAULT_WEATHER_MODE,
   isOpenMeteoActive,
   providerRequiresApiKey,
+  readAdvisories,
   resolveMergeProviders,
   resolveWeatherMode,
   selectionRequiresApiKey,
@@ -346,6 +347,7 @@ export function sanitizeConfiguration(config: Partial<PluginConfiguration>): Plu
       CONFIG_DEFAULTS.DAILY_API_QUOTA_MIN,
       CONFIG_DEFAULTS.DAILY_API_QUOTA_MAX
     ),
+    ...(config.advisories && { advisories: readAdvisories(config.advisories) }),
     notifications: sanitizeNotifications(config.notifications),
   };
 }

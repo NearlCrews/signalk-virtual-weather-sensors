@@ -23,7 +23,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24.22.0
+          node-version: 24.24.0
           package-manager-cache: false
       - name: Verify the release tag matches package.json
         env:
@@ -45,13 +45,13 @@ jobs:
         run: |
           git fetch origin main --no-tags
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main
-      - run: npx --yes npm@12.2.0 ci
+      - run: npx --yes npm@12.2.3 ci
       - run: npx playwright install --with-deps chromium firefox webkit
       - name: Confirm release approval gate
-        run: npx --yes npm@12.2.0 run release:check
+        run: npx --yes npm@12.2.3 run release:check
         env:
           SVWS_RELEASE_APPROVED: 'true'
-      - run: npx --yes npm@12.2.0 run verify:release
+      - run: npx --yes npm@12.2.3 run verify:release
       - name: Pack the verified plugin once
         id: pack
         run: |
@@ -59,7 +59,7 @@ jobs:
           RELEASE_GIT_HEAD="$(git rev-parse HEAD)"
           export RELEASE_GIT_HEAD
           node -e "const fs=require('node:fs'); const p=JSON.parse(fs.readFileSync('package.json','utf8')); p.gitHead=process.env.RELEASE_GIT_HEAD; fs.writeFileSync('package.json', JSON.stringify(p, null, 2) + '\n')"
-          npx --yes npm@12.2.0 pack \
+          npx --yes npm@12.2.3 pack \
             --json --ignore-scripts --pack-destination artifacts > pack.json
           FILENAME="$(node -p "const r=JSON.parse(require('fs').readFileSync('pack.json','utf8')); const p=Array.isArray(r)?r[0]:Object.values(r)[0]; p.filename")"
           PACKED_GIT_HEAD="$(tar -xOf "artifacts/$FILENAME" package/package.json | node -e "let s=''; process.stdin.on('data',c=>s+=c).on('end',()=>process.stdout.write(JSON.parse(s).gitHead || ''))")"
@@ -89,7 +89,7 @@ jobs:
           path: artifacts
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24.22.0
+          node-version: 24.24.0
           registry-url: https://registry.npmjs.org/
           package-manager-cache: false
       # Trusted publishing: npm exchanges this job's OIDC token for a
@@ -97,5 +97,5 @@ jobs:
       # publisher on the npm website names this repository and this workflow file,
       # so renaming the file breaks publishing until that entry changes too.
       - run: >-
-          npx --yes npm@12.2.0 publish ./artifacts/*.tgz
+          npx --yes npm@12.2.3 publish ./artifacts/*.tgz
           --provenance --access public

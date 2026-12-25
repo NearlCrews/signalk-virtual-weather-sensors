@@ -13,6 +13,7 @@
 
 import type { WeatherData as SKWeatherData } from '@signalk/server-api'; // aliased to avoid collision with the internal WeatherData type
 import { DEFAULT_MAX_OBSERVATION_AGE_MS } from '../constants/index.js';
+import type { ProviderMonitor } from '../services/ProviderMonitor.js';
 import type { GeoLocation, Logger, WeatherData } from '../types/index.js';
 import { isAbortError, normalizeIsoTimestamp, toErrorMessage } from '../utils/conversions.js';
 import { mergeWeatherData } from './mergeWeatherData.js';
@@ -30,12 +31,15 @@ function collectSurvivors(
   children: ReadonlyArray<CurrentWeatherProvider>,
   results: PromiseSettledResult<WeatherData>[],
   logger: Logger,
+  monitor?: ProviderMonitor,
   now = Date.now()
 ): WeatherData[] {
-  const candidates: Array<{ data: WeatherData; timestampMs: number }> = [];
+  const candidates: Array<{ name: string; data: WeatherData; timestampMs: number }> = [];
   for (let i = 0; i < results.length; i++) {
     const result = results[i];
     if (result?.status === 'fulfilled') {
+      const name = children[i]?.name ?? 'unknown';
+      monitor?.participation(name, false);
       const normalized = normalizeIsoTimestamp(result.value.timestamp);
       const timestampMs = Date.parse(normalized);
       const maxAge = children[i]?.maxObservationAgeMs ?? DEFAULT_MAX_OBSERVATION_AGE_MS;
@@ -51,7 +55,7 @@ function collectSurvivors(
         );
         continue;
       }
-      candidates.push({ data: { ...result.value, timestamp: normalized }, timestampMs });
+      candidates.push({ name, data: { ...result.value, timestamp: normalized }, timestampMs });
     } else if (result?.status === 'rejected') {
       logger('warn', `Weather provider "${children[i]?.name ?? 'unknown'}" failed`, {
         error: toErrorMessage(result.reason),
@@ -67,6 +71,7 @@ function collectSurvivors(
       ignored: candidates.length - survivors.length,
     });
   }
+  for (const { name } of survivors) monitor?.participation(name, true);
   return survivors.map(({ data }) => data);
 }
 
@@ -85,7 +90,8 @@ export class MergingWeatherProvider implements ForecastCapableProvider {
   constructor(
     children: ReadonlyArray<CurrentWeatherProvider>,
     forecastChildren: ForecastCapableProvider | ReadonlyArray<ForecastCapableProvider>,
-    logger: Logger = () => {}
+    logger: Logger = () => {},
+    private readonly monitor?: ProviderMonitor
   ) {
     if (children.some((c) => c instanceof MergingWeatherProvider)) {
       throw new Error(
@@ -93,6 +99,7 @@ export class MergingWeatherProvider implements ForecastCapableProvider {
       );
     }
     this.children = children;
+    for (const child of children) monitor?.register(child);
     this.forecastChildren = Array.isArray(forecastChildren)
       ? forecastChildren
       : [forecastChildren as ForecastCapableProvider];
@@ -112,14 +119,18 @@ export class MergingWeatherProvider implements ForecastCapableProvider {
 
   async fetchCurrentWeather(location: GeoLocation): Promise<WeatherData> {
     const results = await Promise.allSettled(
-      this.children.map((c) => c.fetchCurrentWeather(location))
+      this.children.map(
+        (c) =>
+          this.monitor?.measure(c.name, () => c.fetchCurrentWeather(location)) ??
+          c.fetchCurrentWeather(location)
+      )
     );
     const cancelled = results.find(
       (result): result is PromiseRejectedResult =>
         result.status === 'rejected' && isAbortError(result.reason)
     );
     if (cancelled) throw cancelled.reason;
-    const survivors = collectSurvivors(this.children, results, this.logger);
+    const survivors = collectSurvivors(this.children, results, this.logger, this.monitor);
     if (survivors.length === 0) {
       throw new Error('All weather providers failed: no current conditions available');
     }

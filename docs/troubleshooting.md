@@ -115,6 +115,8 @@ Emission stops while data is stale, but an already-active notification is NOT
 cleared: a provider outage must never look like a hazard clearing. Each active
 band is re-emitted once with `(data N min old)` appended to its message so a
 consumer subscribed to `notifications.environment.*` can see the caveat too.
+The age refers to the last published observation. On recovery, the plugin
+publishes any continuing warning once without the age label.
 
 Fix: for the first shape, the Signal K server logs will show the underlying
 error code from the list above. For the second, wait for the provider's model to

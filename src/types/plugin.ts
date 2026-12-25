@@ -33,6 +33,7 @@ export interface NotificationValue {
  * producer side fails at compile time rather than silently shipping.
  */
 export interface PanelStatusResponse {
+  diagnostics?: Diagnostics;
   readonly running: boolean;
   readonly banner: string;
   readonly updates: number;
@@ -66,4 +67,27 @@ export interface Logger {
   (level: LogLevel, message: string, metadata?: Record<string, unknown>): void;
   addSensitiveValue?(value: string): void;
   redact?(value: string): string;
+}
+
+export interface ProviderHealth {
+  name: string;
+  ageMinutes: number | null;
+  latencyMs: number | null;
+  failures: number;
+  result: 'Waiting' | 'Received' | 'Merged' | 'Excluded' | 'Failed' | 'Paused' | 'Stale';
+}
+
+export interface Diagnostics {
+  providers: ProviderHealth[];
+  quota?: {
+    movement: 'unknown' | 'same cell' | 'changing cells';
+    projected: number;
+    limit: number;
+    remaining: number;
+    suggestedMinutes: number | null;
+  };
+  pressureChangePa?: number;
+  differences: Partial<
+    Record<'pressureDifference' | 'temperatureDifference' | 'windDifference', number>
+  >;
 }

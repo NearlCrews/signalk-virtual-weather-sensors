@@ -59,6 +59,13 @@ if (typeof status !== 'object' || status === null || typeof status.running !== '
   throw new Error('The status API did not return a running flag.');
 }
 
+// A stopped plugin can still serve routes and return a boolean running flag.
+// Check registration with the host even when the test server has no GPS fix.
+const providers = await (await request('/signalk/v2/api/weather/_providers')).json();
+if (!status.weatherProviderRegistered || !providers[pluginId]?.name) {
+  throw new Error('The plugin failed to register its Signal K v2 weather provider.');
+}
+
 const remoteSource = await (await request(remotePath)).text();
 if (!remoteSource.includes('export')) {
   throw new Error('The installed configuration remote is not an ESM container.');

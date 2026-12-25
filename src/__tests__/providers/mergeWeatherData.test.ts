@@ -37,6 +37,16 @@ describe('mergeWeatherData', () => {
     ]);
     expect(m.windDirection).toBeCloseTo(0, 6); // priority first-present
   });
+  it('keeps the condition text and icon with the source of a severe warning', () => {
+    const calm = base({ description: 'Clear', weatherIcon: 1 });
+    const severeCondition = { state: 'alarm', label: 'Thunderstorms' } as const;
+    const storm = base({ severeCondition, description: 'Thunderstorm with hail' });
+    const merged = mergeWeatherData([calm, storm]);
+    expect(merged.description).toBe(storm.description);
+    expect(merged.weatherIcon).toBeUndefined();
+    expect(mergeWeatherData([calm, base({ severeCondition })]).description).toBeUndefined();
+  });
+
   it('escalates severeCondition to the highest state (hazard-max)', () => {
     const m = mergeWeatherData([
       base({ severeCondition: { state: 'warn', label: 'Snow' } }),

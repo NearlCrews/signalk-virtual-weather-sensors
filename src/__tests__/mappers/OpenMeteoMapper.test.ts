@@ -148,6 +148,18 @@ describe('pastHourPrecipitationMm', () => {
     expect(pastHourPrecipitationMm(sample(), '2026-06-16T19:00')).toBe(1.6);
   });
 
+  it('rejects duplicate intervals and negative precipitation depths', () => {
+    const time = ['2026-06-16T18:15', '2026-06-16T18:30', '2026-06-16T18:45', '2026-06-16T19:00'];
+    const end = '2026-06-16T19:00';
+    expect(
+      pastHourPrecipitationMm(sample({}, { time, precipitation: [1, -1, 2, 3] }), end)
+    ).toBeUndefined();
+    time[1] = '2026-06-16T18:15';
+    expect(
+      pastHourPrecipitationMm(sample({}, { time, precipitation: [1, 1, 2, 3] }), end)
+    ).toBeUndefined();
+  });
+
   it('matches across timezone representations of the same instant', () => {
     const zoned = sample(
       {},

@@ -7,7 +7,9 @@
 import type { Delta, Path, ServerAPI, SourceRef } from '@signalk/server-api';
 import type { MarinePathMapper } from '../mappers/MarinePathMapper.js';
 import type { NMEA2000PathMapper } from '../mappers/NMEA2000PathMapper.js';
+import type { Advisories } from '../notifications/Advisories.js';
 import type { WeatherNotifier } from '../notifications/WeatherNotifier.js';
+import type { RollingRequestWindow } from '../services/quota/RollingRequestWindow.js';
 import type { WeatherProviderAdapter } from '../services/WeatherProviderAdapter.js';
 import type { WeatherService } from '../services/WeatherService.js';
 import type { Logger, MarineData, PluginState, WeatherData } from '../types/index.js';
@@ -22,6 +24,8 @@ const MAX_BANNER_LENGTH = 512;
  * Plugin instance state
  */
 export interface PluginInstance {
+  readonly getRequestWindow: () => RollingRequestWindow;
+  dailyApiQuota: number;
   weatherService: WeatherService | null;
   weatherProviderAdapter: WeatherProviderAdapter | null;
   lifecycleController: AbortController | null;
@@ -34,12 +38,15 @@ export interface PluginInstance {
   /** True once the one-shot marine meta delta has been shipped. */
   marineMetaEmitted: boolean;
   /** Null when notifications are disabled or the plugin is stopped. */
+  advisories?: Advisories | undefined;
   notifier: WeatherNotifier | null;
   emissionTimer: NodeJS.Timeout | null;
   state: PluginState;
   startTime: Date | null;
   logger: Logger;
-  /** Every value path published this start cycle, per `$source`, so stopping can clear them. */
+  /** Retained until a successful tick, including across repeated mapping failures. */
+  emissionError: string | null;
+  /** Currently published value paths, per `$source`, so stopping can clear them. */
   publishedPaths: Map<SourceRef, Set<Path>>;
   /** Cached delta to avoid rebuilding on every emission tick */
   cachedDelta: Delta | null;
@@ -88,11 +95,7 @@ export function setBanner(
   if (last !== null && last.kind === kind && last.message === message) {
     return;
   }
-  const redacted = instance.logger.redact?.(message) ?? message;
-  const safeMessage =
-    redacted.length > MAX_BANNER_LENGTH
-      ? `${redacted.slice(0, MAX_BANNER_LENGTH - 3)}...`
-      : redacted;
+  const safeMessage = safeBanner(instance, message);
   if (last !== null && last.kind === kind && last.redacted === safeMessage) {
     instance.lastBanner = { kind, message, redacted: safeMessage };
     return;
@@ -103,4 +106,12 @@ export function setBanner(
     app.setPluginError(safeMessage);
   }
   instance.lastBanner = { kind, message, redacted: safeMessage };
+}
+
+/** Apply the same redaction and length limit to the panel and server status. */
+export function safeBanner(instance: PluginInstance, message: string): string {
+  const redacted = instance.logger.redact?.(message) ?? message;
+  return redacted.length > MAX_BANNER_LENGTH
+    ? `${redacted.slice(0, MAX_BANNER_LENGTH - 3)}...`
+    : redacted;
 }

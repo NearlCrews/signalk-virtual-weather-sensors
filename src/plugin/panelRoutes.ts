@@ -4,7 +4,7 @@
  *
  * `/api/status` is read-only and safe to expose; `/api/test-key` accepts a
  * candidate key in a POST body and makes one AccuWeather location-search
- * call without persisting it. Neither endpoint mutates plugin state.
+ * call without persisting it. Each probe reserves one call from the shared quota.
  */
 
 import type { IRouter, Request, Response } from 'express';
@@ -14,7 +14,7 @@ import { AccuWeatherService } from '../services/AccuWeatherService.js';
 import type { PanelStatusResponse } from '../types/index.js';
 import { msToWholeMinutes, toErrorMessage } from '../utils/conversions.js';
 import { redactSensitiveText } from '../utils/redaction.js';
-import type { PluginInstance } from './instance.js';
+import { type PluginInstance, safeBanner } from './instance.js';
 
 export const PANEL_OPENAPI = {
   openapi: '3.0.3',
@@ -55,7 +55,7 @@ export function registerPanelRoutes(router: IRouter, instance: PluginInstance): 
         running: false,
         banner: instance.lastBanner?.redacted ?? 'Plugin stopped',
         updates: 0,
-        quotaUsedLast24h: 0,
+        quotaUsedLast24h: instance.getRequestWindow().countLast24h(),
         lastUpdateMinutesAgo: null,
         activeNotifications: 0,
         weatherProviderRegistered: false,
@@ -64,6 +64,9 @@ export function registerPanelRoutes(router: IRouter, instance: PluginInstance): 
       return;
     }
     const snapshot = ws.getServiceStatus();
+    const used = instance.getRequestWindow().countLast24h();
+    const diagnostics = ws.providerSnapshot?.(used);
+    const advisories = instance.advisories;
     const ageMs = ws.getDataAgeMs();
     // Same banner the emission tick pushes to the admin UI, so the panel and
     // the admin banner cannot disagree. getTickBanner owns the precedence
@@ -74,14 +77,23 @@ export function registerPanelRoutes(router: IRouter, instance: PluginInstance): 
     // position, and stale data as `error`, so one clause covers every state in
     // which the plugin has effectively stopped emitting and the panel must not
     // show a green indicator.
-    const running = instance.state === 'running' && tick.kind !== 'error';
+    const running =
+      instance.state === 'running' && tick.kind !== 'error' && !instance.emissionError;
     const payload: PanelStatusResponse = {
       running,
-      banner: tick.message,
+      banner: safeBanner(instance, instance.emissionError ?? tick.message),
       updates: snapshot.updateCount,
-      quotaUsedLast24h: ws.getRequestCountLast24h(),
+      quotaUsedLast24h: used,
+      ...(diagnostics && {
+        diagnostics: {
+          ...diagnostics,
+          ...(!tick.stale &&
+            advisories?.change !== undefined && { pressureChangePa: advisories.change }),
+          differences: tick.stale ? {} : (advisories?.differences ?? {}),
+        },
+      }),
       lastUpdateMinutesAgo: ageMs === null ? null : msToWholeMinutes(ageMs),
-      activeNotifications: instance.notifier?.getActiveCount() ?? 0,
+      activeNotifications: (instance.notifier?.getActiveCount() ?? 0) + (advisories?.count ?? 0),
       weatherProviderRegistered: instance.weatherProviderRegistered,
     };
     res.json(payload);
@@ -115,9 +127,18 @@ export function registerPanelRoutes(router: IRouter, instance: PluginInstance): 
       res.status(400).json({ ok: false, message: keyFormatError });
       return;
     }
+    if (
+      instance.dailyApiQuota > 0 &&
+      instance.getRequestWindow().countLast24h(now) >= instance.dailyApiQuota
+    ) {
+      res
+        .status(429)
+        .json({ ok: false, message: 'AccuWeather daily quota reached. Try again later.' });
+      return;
+    }
     testKeyHits.push(now);
     try {
-      const result = await testApiKey(apiKey);
+      const result = await testApiKey(apiKey, instance);
       res.json(result);
     } catch (error) {
       // testApiKey already catches and sanitizes verifyApiKey failures, so this
@@ -125,11 +146,11 @@ export function registerPanelRoutes(router: IRouter, instance: PluginInstance): 
       // construction). Server-side log carries the full error; the client gets a
       // sanitized, length-bounded single-line message so no URL fragments or
       // stack-derived text leak to a LAN-side caller.
-      const fullMessage = toErrorMessage(error);
+      const fullMessage = redactSensitiveText(toErrorMessage(error), [apiKey]);
       instance.logger('error', 'Test-key endpoint failed', { error: fullMessage });
       res.status(500).json({
         ok: false,
-        message: sanitizeClientErrorMessage(redactSensitiveText(fullMessage, [apiKey])),
+        message: sanitizeClientErrorMessage(fullMessage),
       });
     }
   });
@@ -151,22 +172,16 @@ function sanitizeClientErrorMessage(raw: string): string {
 /**
  * Probe a candidate AccuWeather API key with exactly one location-search call
  * (via {@link AccuWeatherService.verifyApiKey}). Returns a `{ok, message}`
- * shape consumed by the admin-UI panel; no key persistence, no plugin-state
- * mutation. Costs one AccuWeather API call per test, half what a full
- * currentconditions probe would.
- *
- * That call is deliberately NOT charged to the plugin's rolling 24h quota
- * window, so `/api/status` under-reports usage by the number of tests run. Two
- * reasons: the candidate is not necessarily the configured key, and the window
- * is persisted through a single file that the live service owns, so a throwaway
- * probe writing it would simply be overwritten by the live service's next save.
- * Charging the live window instead would mutate plugin state, which these
- * read-only routes deliberately do not do. The TEST_KEY_RATE_LIMIT bounds the
- * under-count, and the panel tells the operator a test spends a call.
- * @private
+ * shape consumed by the panel. Only the request timestamp is persisted.
  */
-async function testApiKey(apiKey: string): Promise<{ ok: boolean; message: string }> {
+async function testApiKey(
+  apiKey: string,
+  instance: PluginInstance
+): Promise<{ ok: boolean; message: string }> {
   const probe = new AccuWeatherService(apiKey, () => {}, {
+    requestWindow: instance.getRequestWindow(),
+    dailyApiQuota: instance.dailyApiQuota,
+    signal: instance.lifecycleController?.signal,
     // Tight retry budget: the panel should surface failure fast, not chew
     // through the user's quota retrying a bad key.
     retryAttempts: 1,

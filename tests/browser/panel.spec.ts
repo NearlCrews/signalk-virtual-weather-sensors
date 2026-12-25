@@ -667,3 +667,24 @@ test('shows a compatibility message when native CSS scope is unavailable', async
   await expect(page.locator('[data-snui-root]')).toHaveCount(0);
   await expect(page.locator('style[data-snui-styles]')).toHaveCount(0);
 });
+
+test('shows provider health and validates fractional warning thresholds before saving', async ({
+  page,
+}) => {
+  await expect(page.getByText('Provider health')).toBeVisible();
+  await expect(page.getByText(/142 ms/)).toBeVisible();
+  await expect(page.getByText(/Pressure change over 3 hours/)).toContainText('-180 Pa');
+  await page.getByRole('button', { name: /Severe-weather notifications/ }).click();
+  await page.getByRole('checkbox', { name: 'Enable severe-weather notifications' }).check();
+  const height = page.getByRole('spinbutton', { name: 'Significant wave height' });
+  await height.fill('99');
+  await height.blur();
+  await expect(saveButton(page)).toBeDisabled();
+  await height.fill('1.5');
+  await height.blur();
+  await saveButton(page).click();
+  await expect(page.locator('body')).toHaveAttribute(
+    'data-saved-configuration',
+    /"waveHeight":1.5/
+  );
+});

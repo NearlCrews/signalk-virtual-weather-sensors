@@ -264,6 +264,7 @@ export const SIGNALK_PATHS = {
       WIND_SPEED_APPARENT: 'environment.weather.windSpeedApparent',
       WIND_ANGLE_APPARENT: 'environment.weather.windAngleApparent',
       DESCRIPTION: 'environment.weather.description',
+      PRESSURE_CHANGE_3H: 'environment.weather.pressureChange3h',
       PRESSURE_TENDENCY: 'environment.weather.pressureTendency',
       PRECIPITATION_TYPE: 'environment.weather.precipitationType',
       VISIBILITY_OBSTRUCTION: 'environment.weather.visibilityObstruction',

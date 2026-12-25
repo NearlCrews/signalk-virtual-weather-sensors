@@ -48,7 +48,7 @@ vi.mock('../services/WeatherService.js', () => {
         hasWeatherData: true,
       })
     );
-    public start = vi.fn(async () => {});
+    public start = vi.fn();
     public stop = vi.fn(async () => {});
   }
   return { WeatherService: StubWeatherService };
@@ -57,7 +57,7 @@ vi.mock('../services/WeatherService.js', () => {
 vi.mock('../notifications/WeatherNotifier.js', () => {
   class StubWeatherNotifier {
     public evaluate = vi.fn(() => ({ transitions: [], commit: vi.fn() }));
-    public markStale = vi.fn(() => []);
+    public markStale = vi.fn(() => ({ transitions: [], commit: vi.fn() }));
     public needsStaleMark = vi.fn(() => true);
     public clearAll = vi.fn(() => ({ transitions: [], commit: vi.fn() }));
     public reset = vi.fn();
@@ -183,30 +183,17 @@ describe('plugin entry: meta delta is shipped exactly once per lifetime', () => 
 
     await plugin.start(baseSettings, () => {});
 
-    // Inject a synthetic weather snapshot so the emission tick has something
-    // to ship without making a real AccuWeather call.
-    const ws = (plugin as unknown as { _testHandle?: unknown })._testHandle;
-    void ws;
-
-    // Patch the WeatherService's getCurrentWeatherData via the running instance.
-    // The plugin module keeps internal state private, so we drive the whole
-    // path by directly invoking handleMessage's caller through a tick after
-    // installing a stubbed snapshot via app.getSelfPath returning a position
-    // and a recorded last-update time. We instead assert structural invariants
-    // by counting handleMessage calls across two ticks.
+    const snapshot = { temperature: 283.15 };
+    stubState.getCurrentWeatherData = () => snapshot;
     await vi.advanceTimersByTimeAsync(2000);
 
-    // We can't trigger a real fetch in this isolated test, so we accept that
-    // handleMessage may be 0 invocations. The behavior we assert is: at most
-    // one meta delta is ever shipped per plugin lifetime (it follows the first
-    // values delta so admin UIs render units cleanly on first paint).
     const calls = app.handleMessage.mock.calls;
     const metaCalls = calls.filter(
       (call) =>
         Array.isArray(call[1]?.updates) &&
         call[1].updates.some((u: { meta?: unknown }) => u.meta !== undefined)
     );
-    expect(metaCalls.length).toBeLessThanOrEqual(1);
+    expect(metaCalls).toHaveLength(1);
 
     await plugin.stop();
   });
@@ -440,6 +427,25 @@ describe('plugin entry: registerWithRouter exposes panel REST endpoints', () => 
     await plugin.stop();
   });
 
+  it('redacts and limits provider errors in the live status response', async () => {
+    const plugin = createPlugin(buildMockApp() as never);
+    plugin.start(baseSettings, () => {});
+    stubState.getTickBanner = () => ({
+      kind: 'error',
+      message: `Failed ${validKey} ${'x'.repeat(700)}`,
+      stale: false,
+    });
+    const { router, routes } = captureRoutes();
+    plugin.registerWithRouter?.(router as never);
+    const { res, body } = makeRes();
+    routes.get('GET /api/status')?.({}, res);
+    const { banner } = body.json as { banner: string };
+    expect(banner).not.toContain(validKey);
+    expect(banner).toContain('[REDACTED]');
+    expect(banner.length).toBeLessThanOrEqual(512);
+    await plugin.stop();
+  });
+
   it('GET /api/status reports running: false when the API key has been rejected', async () => {
     // Even though the lifecycle state is still `running`, a 401 response has
     // put the service in `key-rejected` and the update timer is cleared.
@@ -567,7 +573,9 @@ describe('plugin entry: registerWithRouter exposes panel REST endpoints', () => 
   it('keeps a startup failure visible through the panel status route', async () => {
     const app = buildMockApp();
     const plugin = createPlugin(app as never);
-    await plugin.start({ weatherProvider: 'accuweather' }, () => {});
+    expect(() => plugin.start({ weatherProvider: 'accuweather' }, () => {})).toThrow(
+      /API key is required/
+    );
 
     const { router, routes } = captureRoutes();
     plugin.registerWithRouter?.(router as never);
@@ -640,7 +648,7 @@ describe('Weather provider registration', () => {
     vi.useRealTimers();
   });
 
-  it('registers a weather provider on start and unregisters on stop', async () => {
+  it('registers synchronously and leaves deregistration to the host', async () => {
     const registerWeatherProvider = vi.fn();
     const unRegister = vi.fn();
     const app = buildMockApp({ registerWeatherProvider, weatherApi: { unRegister } });
@@ -654,13 +662,33 @@ describe('Weather provider registration', () => {
     expect(provider.methods.pluginId).toBe('signalk-virtual-weather-sensors');
 
     await plugin.stop();
-    expect(unRegister).toHaveBeenCalledWith('signalk-virtual-weather-sensors');
+    expect(unRegister).not.toHaveBeenCalled();
+  });
+
+  it('cannot install a late timer after an immediate stop or a failed start', async () => {
+    const registerWeatherProvider = vi.fn().mockImplementationOnce(() => {
+      throw new Error(`registration failed for ${validKey}`);
+    });
+    const app = buildMockApp({ registerWeatherProvider });
+    const plugin = createPlugin(app as never);
+    expect(() => plugin.start(baseSettings, () => {})).toThrow(/registration failed/);
+    expect(JSON.stringify(app.setPluginError.mock.calls)).not.toContain(validKey);
+    expect(vi.getTimerCount()).toBe(0);
+
+    expect(plugin.start(baseSettings, () => {})).toBeUndefined();
+    expect(registerWeatherProvider).toHaveBeenCalledTimes(2);
+    await plugin.stop();
+    expect(vi.getTimerCount()).toBe(0);
+    plugin.start(baseSettings, () => {});
+    expect(registerWeatherProvider).toHaveBeenCalledTimes(3);
+    await plugin.stop();
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it('starts without throwing when registerWeatherProvider is absent (old server)', async () => {
     const app = buildMockApp({ registerWeatherProvider: undefined, weatherApi: undefined });
     const plugin = createPlugin(app as never);
-    await expect(plugin.start({ accuWeatherApiKey: validKey }, () => {})).resolves.not.toThrow();
+    expect(() => plugin.start({ accuWeatherApiKey: validKey }, () => {})).not.toThrow();
     await plugin.stop();
   });
 
@@ -693,7 +721,7 @@ describe('Weather provider registration', () => {
     expect(payload.weatherProviderRegistered).toBe(true);
 
     await plugin.stop();
-    expect(unRegister).toHaveBeenCalledWith('signalk-virtual-weather-sensors');
+    expect(unRegister).not.toHaveBeenCalled();
   });
 
   it('registers the v2 weather provider on a Met.no install', async () => {
@@ -725,7 +753,7 @@ describe('Weather provider registration', () => {
     expect(payload.weatherProviderRegistered).toBe(true);
 
     await plugin.stop();
-    expect(unRegister).toHaveBeenCalledWith('signalk-virtual-weather-sensors');
+    expect(unRegister).not.toHaveBeenCalled();
   });
 
   it('registers the v2 weather provider with the merged name in merged mode', async () => {
@@ -756,7 +784,7 @@ describe('Weather provider registration', () => {
     expect(payload.weatherProviderRegistered).toBe(true);
 
     await plugin.stop();
-    expect(unRegister).toHaveBeenCalledWith('signalk-virtual-weather-sensors');
+    expect(unRegister).not.toHaveBeenCalled();
   });
 
   it('honors a saved mergeProviders list on start instead of resetting to catalog order', async () => {

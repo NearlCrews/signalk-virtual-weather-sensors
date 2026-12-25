@@ -5,6 +5,7 @@ import type {
   CurrentWeatherProvider,
   ForecastCapableProvider,
 } from '../../providers/WeatherProvider.js';
+import { ProviderMonitor } from '../../services/ProviderMonitor.js';
 import type { WeatherData } from '../../types/index.js';
 
 const NOW = new Date().toISOString();
@@ -137,5 +138,58 @@ describe('MergingWeatherProvider', () => {
     const fc = forecastStub();
     const inner = new MergingWeatherProvider([fc, stubProvider({})], fc, () => {});
     expect(() => new MergingWeatherProvider([inner, fc], fc, () => {})).toThrow();
+  });
+});
+
+it('reports scheduled provider latency, age, exclusions and failures without leaking request details', async () => {
+  const monitor = new ProviderMonitor(30);
+  const fc = forecastStub();
+  const providers = [
+    fc,
+    stubProvider({
+      name: 'late',
+      data: wd({ timestamp: new Date(Date.now() - 90 * 60000).toISOString() }),
+    }),
+    stubProvider({ name: 'down', fail: true }),
+  ];
+  const svc = new MergingWeatherProvider(providers, fc, vi.fn(), monitor);
+  expect(monitor.snapshot(0, 0).providers[0]?.result).toBe('Waiting');
+  const position = { latitude: 42.23, longitude: -70.1 };
+  await svc.fetchCurrentWeather(position);
+  const summary = monitor.snapshot(0, 0);
+  expect(summary.providers.map((p) => p.result)).toEqual(['Merged', 'Excluded', 'Failed']);
+  expect(summary.providers[1]?.ageMinutes).toBe(90);
+  expect(summary.providers[2]?.failures).toBe(1);
+  expect(summary.providers[0]?.latencyMs).toBeGreaterThanOrEqual(0);
+  expect(JSON.stringify(summary)).not.toMatch(/42.23|boom|quota/);
+  await monitor.measure('down', async () => wd({ timestamp: 'bad' }));
+  expect(monitor.snapshot(0, 0).providers[2]).toMatchObject({ failures: 0, result: 'Stale' });
+});
+
+it('projects scheduled AccuWeather calls using the location cache precision and rolling budget', () => {
+  const monitor = new ProviderMonitor(30);
+  const point = { latitude: 42.23, longitude: -70.1 };
+  monitor.add('AccuWeather');
+  expect(monitor.snapshot(1, 1).providers[0]?.result).toBe('Paused');
+  monitor.position(point);
+  expect(monitor.snapshot(50, 2).quota).toMatchObject({
+    movement: 'unknown',
+    projected: 96,
+    remaining: 48,
+    suggestedMinutes: 58,
+  });
+  monitor.position({ ...point, latitude: 42.231 });
+  expect(monitor.snapshot(50, 8).quota).toMatchObject({
+    movement: 'same cell',
+    projected: 49,
+    remaining: 42,
+    suggestedMinutes: 30,
+  });
+  monitor.position({ ...point, latitude: 42.25 });
+  expect(monitor.snapshot(1, 2).quota).toMatchObject({
+    movement: 'changing cells',
+    projected: 96,
+    remaining: 0,
+    suggestedMinutes: null,
   });
 });

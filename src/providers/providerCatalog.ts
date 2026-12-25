@@ -9,6 +9,8 @@ import type { WeatherProviderId } from '../constants/notifications-shared.js';
 import { AccuWeatherService } from '../services/AccuWeatherService.js';
 import { MetNoService } from '../services/MetNoService.js';
 import { OpenMeteoService } from '../services/OpenMeteoService.js';
+import type { ProviderMonitor } from '../services/ProviderMonitor.js';
+import type { RollingRequestWindow } from '../services/quota/RollingRequestWindow.js';
 import type { Logger, PluginConfiguration } from '../types/index.js';
 import type { CurrentWeatherProvider } from './WeatherProvider.js';
 
@@ -22,8 +24,9 @@ export interface ProviderCatalogEntry {
 }
 
 export interface ProviderRuntimeOptions {
+  readonly monitor?: ProviderMonitor;
   readonly signal?: AbortSignal | undefined;
-  readonly quotaStatePath?: string | undefined;
+  readonly requestWindow?: RollingRequestWindow | undefined;
 }
 
 export const PROVIDER_CATALOG: Readonly<Record<WeatherProviderId, ProviderCatalogEntry>> =
@@ -39,7 +42,7 @@ export const PROVIDER_CATALOG: Readonly<Record<WeatherProviderId, ProviderCatalo
       construct: (config, logger, runtime) =>
         new AccuWeatherService(config.accuWeatherApiKey, logger, {
           dailyApiQuota: config.dailyApiQuota,
-          quotaStatePath: runtime?.quotaStatePath,
+          requestWindow: runtime?.requestWindow,
           signal: runtime?.signal,
         }),
     },

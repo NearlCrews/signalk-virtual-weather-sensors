@@ -13,6 +13,7 @@
 
 import type { Delta, Meta, PathValue, SourceRef } from '@signalk/server-api';
 import { SIGNALK_PATHS } from '../constants/index.js';
+import { advisoryMeta } from '../notifications/Advisories.js';
 import type { Logger, MarineData } from '../types/index.js';
 import {
   buildMetaDelta as buildSkMetaDelta,
@@ -118,6 +119,6 @@ export class MarinePathMapper {
 
   /** One-shot meta delta for the producer-namespaced wave and swell leaves. */
   public buildMetaDelta(): Delta {
-    return buildSkMetaDelta([...MARINE_META], this.sourceRef);
+    return buildSkMetaDelta([...MARINE_META, ...advisoryMeta(true)], this.sourceRef);
   }
 }

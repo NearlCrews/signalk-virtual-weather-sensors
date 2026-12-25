@@ -44,7 +44,6 @@ import { assertValidCoordinates, validateAccuWeatherResponse } from '../utils/va
 import { CoalescingTtlCache } from './cache/CoalescingTtlCache.js';
 import { ForecastCache } from './cache/ForecastCache.js';
 import { RetryingHttpClient } from './http/RetryingHttpClient.js';
-import { RequestWindowStore } from './quota/RequestWindowStore.js';
 import { RollingRequestWindow } from './quota/RollingRequestWindow.js';
 
 /** Validation pattern for AccuWeather location keys (URL path segment). */
@@ -79,13 +78,7 @@ export class AccuWeatherService implements CurrentWeatherProvider {
    * map, in-flight map, and prune throttle.
    */
   private readonly locationCache: CoalescingTtlCache<AccuWeatherLocation>;
-  /**
-   * Rolling 24-hour request window. Tracks the cumulative count and 24 hourly
-   * buckets for quota checks. See `RollingRequestWindow` for the rotation and
-   * backward-jump rationale.
-   */
   private readonly requestWindow: RollingRequestWindow;
-  private readonly requestWindowStore: RequestWindowStore | undefined;
   /**
    * On-demand forecast cache, keyed by `${kind}:${locationKey}`. Separate from
    * locationCache because forecasts have their own per-kind TTLs and are pulled
@@ -104,7 +97,7 @@ export class AccuWeatherService implements CurrentWeatherProvider {
     apiKey: string,
     logger: Logger = () => {},
     options?: Partial<AccuWeatherConfig> & {
-      readonly quotaStatePath?: string | undefined;
+      readonly requestWindow?: RollingRequestWindow | undefined;
       readonly signal?: AbortSignal | undefined;
     }
   ) {
@@ -117,7 +110,7 @@ export class AccuWeatherService implements CurrentWeatherProvider {
       );
     }
 
-    const { quotaStatePath, signal, ...config } = options ?? {};
+    const { requestWindow, signal, ...config } = options ?? {};
     this.config = {
       apiKey,
       locationCacheTimeout: DEFAULT_CONFIG.LOCATION_CACHE_TIMEOUT,
@@ -128,10 +121,7 @@ export class AccuWeatherService implements CurrentWeatherProvider {
     };
 
     this.logger = logger;
-    this.requestWindowStore = quotaStatePath
-      ? new RequestWindowStore(quotaStatePath, this.logger)
-      : undefined;
-    this.requestWindow = new RollingRequestWindow(Date.now(), this.requestWindowStore?.load());
+    this.requestWindow = requestWindow ?? new RollingRequestWindow();
     this.locationCache = new CoalescingTtlCache<AccuWeatherLocation>(
       this.config.locationCacheTimeout * 1000,
       CACHE_PRUNE_INTERVAL_MS,
@@ -151,7 +141,6 @@ export class AccuWeatherService implements CurrentWeatherProvider {
         if (!this.requestWindow.tryAcquire(this.config.dailyApiQuota)) {
           throw this.quotaReachedError();
         }
-        this.requestWindowStore?.save(this.requestWindow.snapshot());
       },
       logger: this.logger,
       maxResponseBytes: DEFAULT_MAX_RESPONSE_BYTES,

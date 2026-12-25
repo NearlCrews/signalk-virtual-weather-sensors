@@ -7,7 +7,7 @@ for publication steps.
 ## Supported environments
 
 - Plugin runtime: Node.js 20.18 or newer
-- Development: Node.js `^22.22.2 || ^24.15.0 || ^26.0.0` and npm 12.2.0
+- Development: Node.js `^22.22.2 || ^24.15.0 || ^26.0.0` and npm 12.2.3
 - Language: TypeScript 7, strict mode, ES2023 target
 - Signal K: server 2.x with `@signalk/server-api` 2.24 or newer for Weather API
   registration
@@ -54,7 +54,7 @@ bar. Keep provider, quota, status, and save-confirmation behavior local to this
 plugin. Project CSS must stay in focused CSS modules and use public `--snui-*`
 tokens; the panel never re-implements a primitive the shared UI provides.
 
-The shared UI is pinned exactly at 0.14.1. Fresh profiles use Match Admin
+The shared UI is pinned exactly at 0.15.0. Fresh profiles use Match Admin
 without writing an implicit preference. Match Admin follows an explicit host
 theme and otherwise stays Light; Match device is the explicit operating-system
 preference.
@@ -117,8 +117,9 @@ npm run mutation-test
 `test:browser:built` and `test:browser:cross:built` only after a current build.
 
 `test:integration` checks an installed copy of the plugin inside a running
-Signal K server: the server loads and enables it, serves its status API and
-panel remote, and the Admin mounts the production panel in headless Chromium.
+Signal K server. The check confirms the server enables the plugin, registers
+its v2 weather provider, and serves its status API and panel remote. It then
+opens the Admin in headless Chromium and verifies the mounted UI version.
 `SIGNALK_URL` must name the server under test; there is deliberately no default,
 so the check never touches a live boat server by accident. Point it at a
 throwaway server with the packed tarball installed, the way the `signalk-admin`
@@ -232,7 +233,7 @@ its migration notes before changing that version.
 
 ## Continuous integration
 
-- `ci.yml` runs `verify` and the cross-browser matrix once, on Node 24.22.0.
+- `ci.yml` runs `verify` and the cross-browser matrix once, on Node 24.24.0.
   The lane stops short of `verify:release`, whose last step audits the whole
   development tree: that advisory database changes without a commit, so one
   new development advisory would turn every open pull request red for
@@ -241,7 +242,7 @@ its migration notes before changing that version.
 - `ci.yml` also runs a blocking runtime-floor lane on Node 20.18 that installs,
   builds, and smoke-loads the built plugin. It proves the plugin runtime, not
   the test toolchain: Vitest 5 requires Node 22.12 or newer, so `npm test`
-  there prints a notice and skips. The lane uses npm 11.19 because npm 12
+  there prints a notice and skips. The lane uses npm 11.21.3 because npm 12
   starts at Node 22.22.2.
 - The `signalk-admin` job in `ci.yml` installs the packed tarball into a real
   Signal K server, 2.27.0 (the documented panel floor) and the latest release,

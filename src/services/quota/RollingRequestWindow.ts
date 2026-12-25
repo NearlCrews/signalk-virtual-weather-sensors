@@ -18,7 +18,11 @@ export class RollingRequestWindow {
   private cumulative = 0;
   private timestamps: number[] = [];
 
-  constructor(now = Date.now(), snapshot?: RequestWindowSnapshot) {
+  constructor(
+    now = Date.now(),
+    snapshot?: RequestWindowSnapshot,
+    private readonly persist?: (snapshot: RequestWindowSnapshot) => void
+  ) {
     if (snapshot !== undefined) {
       this.cumulative = Number.isSafeInteger(snapshot.cumulative)
         ? Math.max(0, snapshot.cumulative)
@@ -48,6 +52,7 @@ export class RollingRequestWindow {
     this.timestamps.push(now);
     this.timestamps.sort((a, b) => a - b);
     this.cumulative++;
+    this.persist?.(this.snapshot(now));
     return true;
   }
 

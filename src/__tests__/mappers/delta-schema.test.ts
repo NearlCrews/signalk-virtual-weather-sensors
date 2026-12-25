@@ -1,35 +1,15 @@
-/**
- * Signal K Delta Schema Conformance Tests
- *
- * Validates the deltas this plugin emits against the canonical Signal K 1.8.2
- * JSON Schema published in `@signalk/signalk-schema` v1.8.2 (the npm version
- * matches the spec version used elsewhere in this project: see CLAUDE.md
- * "Signal K Spec Compliance (1.8.2)" and the project package.json
- * `peerDependencies.@signalk/server-api ">=2.24.0"`).
- *
- * The goal is to catch wire-format regressions before they reach a real
- * Signal K server. Two surfaces are checked:
- *   1. The values delta produced by `mapper.mapToSignalKPaths(...)`, with both
- *      the minimal `createMockWeatherData()` fixture and the enhanced fixture
- *      (every optional AccuWeather field populated).
- *   2. The one-shot meta delta produced by `mapper.buildMetaDelta()`.
- *
- * It also asserts the canonical-vocabulary subset of the path strings against
- * the 1.8.2 `groups/environment.json` group schema (only the `environment.outside`
- * and `environment.wind` leaves the spec actually defines: anything this plugin
- * emits under the producer-namespaced `environment.weather.*` branch is
- * intentionally non-canonical and is skipped, see CLAUDE.md and the v1.4.0
- * CHANGELOG entry).
- */
-
+/** Validate the emitted deltas against the installed Signal K schemas without modifying them. */
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import Ajv from 'ajv-draft-04';
 import addFormats from 'ajv-formats';
 import { beforeAll, describe, expect, it } from 'vitest';
+import { MarinePathMapper } from '../../mappers/MarinePathMapper.js';
 import { NMEA2000PathMapper } from '../../mappers/NMEA2000PathMapper.js';
-import { toSourceRef } from '../../utils/skDelta.js';
+import { Advisories } from '../../notifications/Advisories.js';
+import { WeatherNotifier } from '../../notifications/WeatherNotifier.js';
+import { buildValuesDelta, toSourceRef } from '../../utils/skDelta.js';
 import { createMockWeatherData, getValuesFromDelta } from '../setup.js';
 
 // Resolve the schema package by following the npm install path. The package
@@ -44,7 +24,7 @@ function loadSchema(file: string): Record<string, unknown> {
 }
 
 /**
- * Read the full canonical 1.8.2 environment vocabulary directly from the
+ * Read the full canonical environment vocabulary directly from the
  * installed schema's `groups/environment.json`, so a future spec drop that
  * adds a leaf doesn't make this test produce false positives. Returns the
  * fully-qualified leaf paths under `environment.outside` and `environment.wind`.
@@ -66,14 +46,14 @@ function loadCanonicalEnvLeaves(): ReadonlySet<string> {
 
 const CANONICAL_ENV_LEAVES = loadCanonicalEnvLeaves();
 
-describe('Signal K Delta Schema Conformance (1.8.2)', () => {
+describe('Signal K Delta Schema Conformance', () => {
   let ajv: Ajv;
-  let validateValuesDelta: ReturnType<Ajv['compile']>;
-  let validateMetaDelta: ReturnType<Ajv['compile']>;
+  let validateDelta: ReturnType<Ajv['compile']>;
+  let validateNotification: ReturnType<Ajv['compile']>;
   let mapper: NMEA2000PathMapper;
 
   beforeAll(() => {
-    // The 1.8.2 schemas declare `$schema: draft-04`, so we use the dedicated
+    // The installed schemas declare `$schema: draft-04`, so we use the dedicated
     // ajv-draft-04 entry point. Vanilla Ajv 8 defaults to draft-07 which
     // accepts most of the schema but fails on draft-04 idioms like the bare
     // `id` keyword used at the top of every schema file.
@@ -90,28 +70,13 @@ describe('Signal K Delta Schema Conformance (1.8.2)', () => {
     // Register definitions under that exact relative URI so the refs resolve.
     ajv.addSchema(definitionsSchema, './definitions.json');
 
-    validateValuesDelta = ajv.compile(deltaSchema);
+    validateDelta = ajv.compile(deltaSchema);
 
-    // The canonical meta sub-schema requires `description` on every entry,
-    // but the 1.8.2 spec prose at data_model.html shows valid meta blocks
-    // with just `units`/`displayName`, and the wider Signal K ecosystem
-    // ships meta the same way. Drop the `description` requirement for the
-    // meta-delta validator only; the values-delta validator stays strict.
-    const definitionsClone = JSON.parse(JSON.stringify(definitionsSchema)) as {
-      definitions: { meta: Record<string, unknown> & { required?: string[] } };
-    };
-    const originalRequired = definitionsClone.definitions.meta.required ?? [];
-    const filteredRequired = originalRequired.filter((k) => k !== 'description');
-    const { required: _omit, ...metaWithoutRequired } = definitionsClone.definitions.meta;
-    definitionsClone.definitions.meta =
-      filteredRequired.length > 0
-        ? { ...metaWithoutRequired, required: filteredRequired }
-        : metaWithoutRequired;
-
-    const relaxedAjv = new Ajv({ allErrors: true, strict: false });
-    addFormats(relaxedAjv);
-    relaxedAjv.addSchema(definitionsClone, './definitions.json');
-    validateMetaDelta = relaxedAjv.compile(deltaSchema);
+    const notifications = loadSchema('groups/notifications.json');
+    ajv.addSchema(notifications);
+    validateNotification = ajv.compile({
+      $ref: `${String(notifications.id).replace(/#$/, '')}#/definitions/notification`,
+    });
 
     mapper = new NMEA2000PathMapper(toSourceRef('accuweather'));
   });
@@ -120,8 +85,8 @@ describe('Signal K Delta Schema Conformance (1.8.2)', () => {
     it('conforms to delta.json with the minimal mock weather payload', () => {
       const delta = mapper.mapToSignalKPaths(createMockWeatherData());
 
-      const ok = validateValuesDelta(delta);
-      expect(validateValuesDelta.errors ?? []).toEqual([]);
+      const ok = validateDelta(delta);
+      expect(validateDelta.errors ?? []).toEqual([]);
       expect(ok).toBe(true);
     });
 
@@ -163,8 +128,8 @@ describe('Signal K Delta Schema Conformance (1.8.2)', () => {
         })
       );
 
-      const ok = validateValuesDelta(delta);
-      expect(validateValuesDelta.errors ?? []).toEqual([]);
+      const ok = validateDelta(delta);
+      expect(validateDelta.errors ?? []).toEqual([]);
       expect(ok).toBe(true);
     });
 
@@ -190,12 +155,75 @@ describe('Signal K Delta Schema Conformance (1.8.2)', () => {
     });
   });
 
+  it('accepts marine readings and metadata, and rejects missing descriptions', () => {
+    const marine = new MarinePathMapper();
+    const values = marine.mapToSignalKPaths({
+      timestamp: new Date().toISOString(),
+      seaSurfaceTemperature: 290,
+      significantWaveHeight: 1.2,
+      surfaceCurrentSpeed: 0.4,
+      surfaceCurrentDirection: 2,
+    });
+    expect(validateDelta(values)).toBe(true);
+    const meta = marine.buildMetaDelta();
+    expect(validateDelta(meta)).toBe(true);
+    const update = structuredClone(meta).updates[0];
+    if (!update || !('meta' in update) || !update.meta[0]) throw new Error('missing meta');
+    Reflect.deleteProperty(update.meta[0].value, 'description');
+    expect(validateDelta({ updates: [update] })).toBe(false);
+  });
+
+  it('accepts pressure changes and independent marine warning transitions', () => {
+    const pressure = mapper.mapToSignalKPaths(createMockWeatherData(), -250);
+    expect(validateDelta(pressure)).toBe(true);
+    const notifier = new Advisories({ waveHeight: 1 });
+    const emit = (values: import('@signalk/server-api').PathValue[]) => {
+      const delta = buildValuesDelta(values, undefined, toSourceRef('open-meteo-marine'));
+      expect(validateDelta(delta)).toBe(true);
+      const update = delta.updates[0];
+      for (const { value } of values)
+        expect(
+          validateNotification({ value, timestamp: update?.timestamp, $source: update?.$source })
+        ).toBe(true);
+    };
+    const data = { timestamp: new Date().toISOString(), significantWaveHeight: 2 };
+    notifier.marine(data, false, emit);
+    notifier.marine(data, true, emit);
+    notifier.clear(true, emit);
+  });
+
+  it('validates active, stale, and cleared notifications including their value objects', () => {
+    const notifier = new WeatherNotifier({
+      enabled: true,
+      wind: true,
+      cold: true,
+      visibility: true,
+      heat: true,
+      weather: true,
+    });
+    const active = notifier.evaluate(createMockWeatherData({ beaufortScale: 12 }));
+    active.commit();
+    const stale = notifier.markStale('data 65 min old');
+    stale.commit();
+    for (const batch of [active, stale, notifier.clearAll()]) {
+      expect(batch.transitions.length).toBeGreaterThan(0);
+      const delta = buildValuesDelta(batch.transitions, undefined, toSourceRef('vws-merged'));
+      expect(validateDelta(delta)).toBe(true);
+      const update = delta.updates[0];
+      for (const { value } of batch.transitions) {
+        expect(
+          validateNotification({ value, timestamp: update?.timestamp, $source: update?.$source })
+        ).toBe(true);
+      }
+    }
+  });
+
   describe('buildMetaDelta -> meta delta', () => {
-    it('conforms to delta.json (meta-update arm) with relaxed meta-description requirement', () => {
+    it('conforms to delta.json (meta-update arm)', () => {
       const meta = mapper.buildMetaDelta();
 
-      const ok = validateMetaDelta(meta);
-      expect(validateMetaDelta.errors ?? []).toEqual([]);
+      const ok = validateDelta(meta);
+      expect(validateDelta.errors ?? []).toEqual([]);
       expect(ok).toBe(true);
     });
 
@@ -229,7 +257,7 @@ describe('Signal K Delta Schema Conformance (1.8.2)', () => {
     });
   });
 
-  describe('Path vocabulary (1.8.2 environment group)', () => {
+  describe('Path vocabulary (environment group)', () => {
     it('every emitted environment.outside.* and environment.wind.* path is in the canonical vocabulary', () => {
       const delta = mapper.mapToSignalKPaths(
         createMockWeatherData({
@@ -248,7 +276,7 @@ describe('Signal K Delta Schema Conformance (1.8.2)', () => {
 /**
  * Walk the values delta and collect every path that lives under a canonical
  * leaf-only container (`environment.outside.*`, `environment.wind.*`) but is
- * not in the 1.8.2 vocabulary. The producer namespace `environment.weather.*`
+ * not in the installed vocabulary. The producer namespace `environment.weather.*`
  * is the escape hatch and is explicitly skipped.
  */
 function collectVocabularyViolations(delta: ReturnType<NMEA2000PathMapper['mapToSignalKPaths']>) {

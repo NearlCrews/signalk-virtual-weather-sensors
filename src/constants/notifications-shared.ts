@@ -320,3 +320,27 @@ export function validateOpenMeteoBaseUrlCandidate(raw: string): string | null {
   }
   return parsed.username || parsed.password || parsed.search || parsed.hash ? formatError : null;
 }
+
+// A zero limit disables the corresponding optional warning. All limits are SI.
+export const ADVISORIES = {
+  pressureFall: { label: 'Pressure fall in 3 hours', unit: 'Pa', max: 10000 },
+  waveHeight: { label: 'Significant wave height', unit: 'm', max: 50 },
+  swellHeight: { label: 'Swell height', unit: 'm', max: 50 },
+  shortPeriod: { label: 'Shortest acceptable wave period', unit: 's', max: 60 },
+  pressureDifference: { label: 'Pressure difference', unit: 'Pa', max: 10000 },
+  temperatureDifference: { label: 'Air temperature difference', unit: 'K', max: 50 },
+  windDifference: { label: 'Ground wind speed difference', unit: 'm/s', max: 100 },
+} as const;
+export type AdvisoryKey = keyof typeof ADVISORIES;
+export type AdvisoryLimits = Partial<Record<AdvisoryKey, number>>;
+export const ADVISORY_KEYS = Object.keys(ADVISORIES) as AdvisoryKey[];
+
+export function readAdvisories(input: unknown): AdvisoryLimits {
+  const limits: AdvisoryLimits = {};
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return limits;
+  for (const key of ADVISORY_KEYS) {
+    const value = (input as Record<string, unknown>)[key];
+    if (typeof value === 'number' && value > 0 && value <= ADVISORIES[key].max) limits[key] = value;
+  }
+  return limits;
+}

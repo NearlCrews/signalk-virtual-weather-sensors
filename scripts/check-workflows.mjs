@@ -161,8 +161,8 @@ const ci = workflows.get('ci.yml') ?? '';
 if (!runsScript(block(ci, '  verify:'), 'verify')) {
   failures.push('The ci.yml verify job must run npm run verify.');
 }
-if (!ci.includes('node-version: 24.22.0') || !ci.includes('npx --yes npm@12.2.0')) {
-  failures.push('ci.yml must retain Node 24.22.0 and npm 12.2.0 for the full verification lane.');
+if (!ci.includes('node-version: 24.24.0') || !ci.includes('npx --yes npm@12.2.3')) {
+  failures.push('ci.yml must retain Node 24.24.0 and npm 12.2.3 for the full verification lane.');
 }
 // The Node 20.18 lane proves the plugin runtime, not the test toolchain: it
 // must keep building AND loading the built plugin there, or the advertised
@@ -171,10 +171,10 @@ if (!ci.includes('node-version: 24.22.0') || !ci.includes('npx --yes npm@12.2.0'
 const floorLane = block(ci, '  node-20-compatibility:');
 for (const expected of [
   'node-version: 20.18.0',
-  'npm@11.21.1 ci',
+  'npm@11.21.3 ci',
   'run build',
   'run check:runtime',
-  'npm@11.21.1 test',
+  'npm@11.21.3 test',
 ]) {
   if (!floorLane.includes(expected)) {
     failures.push(`The blocking Node 20.18 lane in ci.yml must retain ${expected}.`);
@@ -187,6 +187,8 @@ for (const expected of [
   "signalk_server: ['2.27.0', 'latest']",
   '--pack-destination "$RUNNER_TEMP"',
   '--ignore-scripts',
+  // biome-ignore lint/suspicious/noTemplateCurlyInString: Match the literal shell variable in CI.
+  'npm install --save-exact "signalk-server@${SIGNALK_SERVER_VERSION}"',
   'scripts/link-signalk-admin.mjs',
   'run test:integration',
 ]) {
@@ -218,6 +220,9 @@ for (const expected of ['push:', 'pull_request:', 'workflow_dispatch:']) {
     failures.push(`plugin-ci.yml must trigger on ${expected.slice(0, -1)}.`);
   }
 }
+if (!pluginCi.includes(`platforms: '["linux", "linux-arm64", "macos", "windows"]'`)) {
+  failures.push('plugin-ci.yml must explicitly include all four target platforms.');
+}
 // Only a pull request may run less than the full Node matrix: the registry
 // publishes the per-platform results of the run on the release commit.
 if (
@@ -247,8 +252,8 @@ for (const expected of [
   // `scripts/run-unit-tests.mjs`, and on any Node below the Vitest 5 floor that
   // script prints a notice and exits 0 without running a test. Dropping this
   // lane to Node 20 would publish a release whose unit suite never executed.
-  'node-version: 24.22.0',
-  'npm@12.2.0',
+  'node-version: 24.24.0',
+  'npm@12.2.3',
   // npm skips lifecycle scripts when it publishes a packed tarball, so this
   // explicit step, not `prepublishOnly`, is the release gate.
   'run verify:release',

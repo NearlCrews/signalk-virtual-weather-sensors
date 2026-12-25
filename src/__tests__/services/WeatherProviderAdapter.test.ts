@@ -84,6 +84,25 @@ describe('WeatherProviderAdapter', () => {
     await expect(p.methods.getForecasts(position, 'point', { maxCount: 0 })).resolves.toEqual([]);
   });
 
+  it('spends no upstream calls on empty result sets', async () => {
+    const getObservation = vi.fn(provider.getObservation);
+    const getDailyForecast = vi.fn(provider.getDailyForecast);
+    const getHourlyForecast = vi.fn(provider.getHourlyForecast);
+    const { methods } = new WeatherProviderAdapter({
+      ...provider,
+      getObservation,
+      getDailyForecast,
+      getHourlyForecast,
+    }).toProvider();
+    const options = { maxCount: 0 };
+    expect(await methods.getObservations(position, options)).toEqual([]);
+    expect(await methods.getForecasts(position, 'daily', options)).toEqual([]);
+    expect(await methods.getForecasts(position, 'point', options)).toEqual([]);
+    for (const request of [getObservation, getDailyForecast, getHourlyForecast]) {
+      expect(request).not.toHaveBeenCalled();
+    }
+  });
+
   it('rejects unsupported custom options and invalid positions', async () => {
     const p = new WeatherProviderAdapter(provider).toProvider();
     await expect(

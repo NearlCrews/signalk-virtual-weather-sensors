@@ -109,7 +109,9 @@ export function pastHourPrecipitationMm(
     const stampMs = isoToEpochMs(times[i]);
     if (!(stampMs > startMs && stampMs <= endMs)) continue;
     const depth = asOptionalNumber(values[i]);
-    if (depth === undefined) return undefined;
+    // Four entries can still contain a duplicate timestamp and a gap.
+    if (stampMs !== startMs + (buckets + 1) * (PAST_HOUR_MS / BUCKETS_PER_HOUR)) return undefined;
+    if (depth === undefined || depth < 0) return undefined;
     total += depth;
     buckets++;
   }

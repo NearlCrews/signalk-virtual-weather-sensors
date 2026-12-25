@@ -4,6 +4,7 @@ import { flushSync } from 'react-dom';
 import {
   Banner,
   CollapsibleSection,
+  FieldGroup,
   NumberField,
   PanelShell,
   Stack,
@@ -14,6 +15,8 @@ import {
 import { SaveActionBar, type SaveActionBarOutcome } from 'signalk-nearlcrews-ui/composites';
 import {
   ACCUWEATHER_FETCH_COST_NOTE,
+  ADVISORIES,
+  ADVISORY_KEYS,
   CONFIG_DEFAULTS,
   NOTIFICATION_BAND_KEYS,
   QUOTA_WARN_RATIO,
@@ -77,6 +80,7 @@ function WeatherPanel({ configuration, save }: Props): React.ReactElement {
     cadence: false,
     notifications: false,
   });
+  const limitValidity = useFieldValidity();
   const cadenceValidity = useFieldValidity();
   const resetDrafts = useResetDrafts();
   const apiKeyRef = useRef<HTMLInputElement>(null);
@@ -133,8 +137,6 @@ function WeatherPanel({ configuration, save }: Props): React.ReactElement {
     action === null
       ? null
       : { message: action.message, tone: action.requested ? 'info' : 'danger' };
-
-  const enabledBands = NOTIFICATION_BAND_KEYS.filter((key) => form.notifications[key]).length;
 
   return (
     <>
@@ -244,15 +246,35 @@ function WeatherPanel({ configuration, save }: Props): React.ReactElement {
         onOpenChange={(open) =>
           setOpenSections((previous) => ({ ...previous, notifications: open }))
         }
-        summary={
-          form.notifications.enabled
-            ? `${enabledBands} of ${NOTIFICATION_BAND_KEYS.length} bands`
-            : 'off'
-        }
+        summary={notificationSummary(form)}
         summaryPlacement="header"
         mountStrategy="retain"
       >
-        <NotificationToggles notifications={form.notifications} onChange={setNotification} />
+        <Stack gap={4}>
+          <NotificationToggles notifications={form.notifications} onChange={setNotification} />
+          {form.notifications.enabled && (
+            <FieldGroup
+              legend="Optional visual warnings"
+              description="Zero turns a limit off. Pressure change needs three hours with one keyless provider. Wave and swell warnings need marine data. Differences compare fresh NMEA instruments with model readings."
+            >
+              <Stack gap={3}>
+                {ADVISORY_KEYS.map((key) => (
+                  <NumberField
+                    key={key}
+                    {...limitValidity.register(key)}
+                    {...ADVISORIES[key]}
+                    min={0}
+                    value={form.advisories?.[key] ?? 0}
+                    onValueChange={(value) =>
+                      setField('advisories', { ...form.advisories, [key]: value })
+                    }
+                    errorLive="polite"
+                  />
+                ))}
+              </Stack>
+            </FieldGroup>
+          )}
+        </Stack>
       </CollapsibleSection>
 
       <SaveActionBar
@@ -260,7 +282,13 @@ function WeatherPanel({ configuration, save }: Props): React.ReactElement {
         saving={saving}
         unconfigured={configuration === undefined}
         saveRequestedAt={saveRequestedAt}
-        invalidMessage={cadenceValidity.valid ? null : INVALID_CADENCE_MESSAGE}
+        invalidMessage={
+          !cadenceValidity.valid
+            ? INVALID_CADENCE_MESSAGE
+            : !limitValidity.valid && form.notifications.enabled
+              ? 'Correct warning thresholds under Severe-weather notifications before saving.'
+              : null
+        }
         outcome={outcome}
         labels={{ saving: SAVING_MESSAGE }}
         onSave={handleSave}
@@ -268,4 +296,12 @@ function WeatherPanel({ configuration, save }: Props): React.ReactElement {
       />
     </>
   );
+}
+
+function notificationSummary(form: ReturnType<typeof usePanelConfig>['form']) {
+  const limitCount = ADVISORY_KEYS.filter((key) => form.advisories?.[key]).length;
+  const enabledBands = NOTIFICATION_BAND_KEYS.filter((key) => form.notifications[key]).length;
+  return form.notifications.enabled
+    ? `${enabledBands} of ${NOTIFICATION_BAND_KEYS.length} bands${limitCount ? `, ${limitCount} custom` : ''}`
+    : 'off';
 }

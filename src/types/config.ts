@@ -2,7 +2,11 @@
  * Plugin configuration types for signalk-virtual-weather-sensors.
  */
 
-import type { WeatherMode, WeatherProviderId } from '../constants/notifications-shared.js';
+import type {
+  AdvisoryLimits,
+  WeatherMode,
+  WeatherProviderId,
+} from '../constants/notifications-shared.js';
 
 /**
  * Severe-weather notification controls. Master `enabled` is off by default so
@@ -65,6 +69,9 @@ export interface PluginConfiguration {
    * is a separate fetch and only meaningful for coastal and offshore vessels.
    */
   readonly marineData: boolean;
+
+  /** Optional visual warning thresholds in SI. Missing or zero means off. */
+  readonly advisories?: AdvisoryLimits;
 
   /** Weather data update frequency in minutes (default: 30; see CONFIG_DEFAULTS). */
   readonly updateFrequency: number;

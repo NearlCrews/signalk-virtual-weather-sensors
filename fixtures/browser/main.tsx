@@ -22,6 +22,29 @@ const status = {
   quotaUsedLast24h: 8,
   lastUpdateMinutesAgo: 1,
   activeNotifications: 2,
+  diagnostics: {
+    providers: [
+      {
+        name: parameters.has('screenshot') ? 'AccuWeather' : 'Open-Meteo',
+        ageMinutes: 6,
+        failures: 0,
+        latencyMs: 142,
+        result: 'Received',
+      },
+    ],
+    ...(parameters.has('screenshot')
+      ? {
+          quota: {
+            remaining: 42,
+            projected: 49,
+            limit: 50,
+            movement: 'same cell',
+            suggestedMinutes: 30,
+          },
+        }
+      : { pressureChangePa: -180 }),
+    differences: { pressureDifference: 35, windDifference: 1.4 },
+  },
   weatherProviderRegistered: true,
 };
 

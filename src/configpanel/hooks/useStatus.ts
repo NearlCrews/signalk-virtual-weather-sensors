@@ -31,12 +31,55 @@ export interface UseStatusResult {
   refresh: () => Promise<PanelStatusResponse | null>;
 }
 
+const nonNegativeInteger = (candidate: unknown): boolean =>
+  Number.isSafeInteger(candidate) && (candidate as number) >= 0;
+
+function validQuota(value: unknown): boolean {
+  const quota = asJsonObject(value);
+  return (
+    nonNegativeInteger(quota.limit) &&
+    nonNegativeInteger(quota.projected) &&
+    nonNegativeInteger(quota.remaining) &&
+    (quota.suggestedMinutes === null || nonNegativeInteger(quota.suggestedMinutes)) &&
+    typeof quota.movement === 'string'
+  );
+}
+
+function validDiagnostics(value: unknown): boolean {
+  const { providers, differences, pressureChangePa, quota } = asJsonObject(value);
+  if (
+    !Array.isArray(providers) ||
+    !differences ||
+    typeof differences !== 'object' ||
+    Array.isArray(differences)
+  )
+    return false;
+  return (
+    (pressureChangePa === undefined || Number.isFinite(pressureChangePa)) &&
+    (quota === undefined || validQuota(quota)) &&
+    Object.entries(differences).every(
+      ([key, reading]) =>
+        ['windDifference', 'pressureDifference', 'temperatureDifference'].includes(key) &&
+        Number.isFinite(reading)
+    ) &&
+    providers.every((item) => {
+      const row = asJsonObject(item);
+      return (
+        typeof row.name === 'string' &&
+        typeof row.result === 'string' &&
+        nonNegativeInteger(row.failures) &&
+        (row.ageMinutes === null || nonNegativeInteger(row.ageMinutes)) &&
+        (row.latencyMs === null || nonNegativeInteger(row.latencyMs))
+      );
+    })
+  );
+}
+
 /** Validate the status endpoint at the browser trust boundary. */
 export function isPanelStatusResponse(value: unknown): value is PanelStatusResponse {
   const status = asJsonObject(value);
-  const nonNegativeInteger = (candidate: unknown): boolean =>
-    Number.isSafeInteger(candidate) && (candidate as number) >= 0;
   return (
+    (status.diagnostics === undefined || validDiagnostics(status.diagnostics)) &&
     typeof status.running === 'boolean' &&
     typeof status.banner === 'string' &&
     nonNegativeInteger(status.updates) &&

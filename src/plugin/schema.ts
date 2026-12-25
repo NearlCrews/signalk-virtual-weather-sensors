@@ -9,6 +9,8 @@
 
 import {
   ACCUWEATHER_FETCH_COST_NOTE,
+  ADVISORIES,
+  ADVISORY_KEYS,
   CONFIG_DEFAULTS,
   DEFAULT_MERGE_PROVIDERS,
   DEFAULT_NOTIFICATIONS,
@@ -139,11 +141,29 @@ export function pluginSchema() {
         minimum: CONFIG_DEFAULTS.DAILY_API_QUOTA_MIN,
         maximum: CONFIG_DEFAULTS.DAILY_API_QUOTA_MAX,
       },
+      advisories: {
+        type: 'object',
+        title: 'Optional warning thresholds',
+        description:
+          'Requires severe-weather notifications. Zero disables each limit. Wave limits require marine data. Pressure change requires one keyless provider.',
+        properties: Object.fromEntries(
+          ADVISORY_KEYS.map((key) => [
+            key,
+            {
+              title: `${ADVISORIES[key].label} (${ADVISORIES[key].unit})`,
+              type: 'number',
+              minimum: 0,
+              maximum: ADVISORIES[key].max,
+              default: 0,
+            },
+          ])
+        ),
+      },
       notifications: {
         type: 'object',
         title: 'Severe-weather notifications',
         description:
-          'Emit Signal K notifications on notifications.environment.* when wind, visibility, heat-stress, cold, or severe-condition thresholds are crossed. Bridges to NMEA 2000 Alert PGNs (126983/126985) only when signalk-to-nmea2000 is installed on the server.',
+          'Emit Signal K notifications on notifications.environment.* when wind, visibility, heat-stress, cold, or severe-condition thresholds are crossed. Bridges to NMEA 2000 Alert PGNs (126983/126985) only when signalk-nmea2000-emitter-cannon is installed on the server.',
         properties: {
           enabled: {
             type: 'boolean',
@@ -173,6 +193,7 @@ export function pluginUiSchema() {
       'emissionInterval',
       'dailyApiQuota',
       'notifications',
+      'advisories',
     ],
     accuWeatherApiKey: {
       'ui:widget': 'password',
@@ -192,11 +213,11 @@ export function pluginUiSchema() {
     dailyApiQuota: {
       'ui:widget': 'updown',
       'ui:help':
-        'When usage crosses 90% the banner shows a warning; at 100% fetches pause until the rolling window drops. 0 disables tracking entirely.',
+        'When usage crosses 90% the banner shows a warning; at 100% fetches pause until the rolling window drops. 0 disables the cap.',
     },
     notifications: {
       'ui:help':
-        'Notifications are off by default. Each category-specific toggle below only takes effect when the master enable is on. Bridging to NMEA 2000 Alert PGNs requires the separate signalk-to-nmea2000 plugin on the server.',
+        'Notifications are off by default. Each category-specific toggle below only takes effect when the master enable is on. Bridging to NMEA 2000 Alert PGNs requires the separate signalk-nmea2000-emitter-cannon plugin on the server.',
       'ui:order': ['enabled', ...NOTIFICATION_BAND_KEYS],
     },
   };

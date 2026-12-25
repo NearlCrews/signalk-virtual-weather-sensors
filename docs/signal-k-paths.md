@@ -1,6 +1,6 @@
 # Signal K Paths, PGNs, and Notifications
 
-Full reference for every path, NMEA2000 PGN, and notification the plugin emits.
+Full reference for every path, NMEA 2000 PGN, and notification the plugin emits.
 For an overview and installation, see the [README](../README.md).
 
 ## Path namespaces
@@ -15,6 +15,11 @@ swell leaves under `environment.water.*`) lives under a producer namespace, so
 the canonical containers stay leaf-only as the spec requires. The plugin ships
 a one-shot Signal K `meta` block describing units and labels for every
 non-canonical path.
+
+When a new observation omits a previously published reading, the plugin
+sends `null` once under the same `$source`. This also clears sea-state readings
+when the marine model returns an empty inland observation. A failed request
+does not count as an empty observation.
 
 ## Source provenance
 
@@ -31,7 +36,7 @@ visibility obstruction, cloud ceiling, and the 24-hour temperature departure);
 the keyless Open-Meteo and Met.no sources supply the rest, and the plugin
 estimates the wet-bulb globe temperature so the heat-stress band still works.
 
-> Note: the plugin re-emits its cached delta on a fixed interval for NMEA2000
+> Note: the plugin re-emits its cached delta on a fixed interval for NMEA 2000
 > recognition. Each re-emission retains the provider's original observation
 > timestamp so consumers can determine the true age of the measurement.
 
@@ -88,6 +93,7 @@ list.
 | `environment.weather.windSpeedApparent` | m/s | Apparent wind speed, calculated from the provider's wind and vessel motion |
 | `environment.weather.windAngleApparent` | rad | Apparent wind angle relative to bow (-pi..pi, negative to port); omitted when no heading is available |
 | `environment.weather.description` | (string) | Plain-language summary of the current condition |
+| `environment.weather.pressureChange3h` | Pa | Current model pressure minus pressure three hours earlier along the vessel track |
 | `environment.weather.pressureTendency` | (unitless) | Pressure trend: -1 falling, 0 steady, +1 rising |
 | `environment.weather.precipitationType` | (string) | Precipitation type: Rain, Snow, Ice, or Mixed |
 | `environment.weather.visibilityObstruction` | (string) | Visibility obstruction: fog, haze, or smoke |
@@ -118,13 +124,13 @@ data) emit nothing.
 | `environment.water.swell.period` | s | Mean swell period |
 | `environment.water.swell.direction` | rad | Direction swell comes from, true north |
 
-No NMEA2000 PGN coverage is defined for the marine layer; these paths reach
+No NMEA 2000 PGN coverage is defined for the marine layer; these paths reach
 Signal K consumers only.
 
-## NMEA2000 PGN coverage
+## NMEA 2000 PGN coverage
 
 This plugin outputs Signal K deltas only. To bridge them onto a physical
-NMEA2000 bus, pair with an emitter plugin such as
+NMEA 2000 bus, pair with an emitter plugin such as
 [`signalk-nmea2000-emitter-cannon`](https://github.com/NearlCrews/signalk-nmea2000-emitter-cannon).
 Instance numbers and PGN priority are assigned by the emitter; this plugin does
 not embed them in the deltas it produces.
@@ -138,7 +144,7 @@ consumers but do not bridge to PGN 130312 on the bus.
 | PGN | Description | Source paths emitted by this plugin |
 |-----|-------------|-------------------------------------|
 | 130306 | Wind Data | `environment.wind.speedOverGround`, `directionTrue`. Synthetic apparent wind is producer-namespaced (`environment.weather.windSpeedApparent` / `windAngleApparent`); it bridges to 130306 only through the cannon's opt-in `WIND_WEATHER_APPARENT` conversion (off by default, so a real masthead anemometer is not displaced). Gust (`environment.weather.speedGust`) does not bridge: the cannon ships no conversion for it |
-| 130314 | Actual Pressure | `environment.outside.pressure` (Source 0 = Atmospheric). This is the modern carrier for atmospheric pressure; the older PGN 130311 (Environmental Parameters) and PGN 130310 are marked OBSOLETE in the NMEA2000 / canboat PGN database |
+| 130314 | Actual Pressure | `environment.outside.pressure` (Source 0 = Atmospheric). This is the modern carrier for atmospheric pressure; the older PGN 130311 (Environmental Parameters) and PGN 130310 are marked OBSOLETE in the NMEA 2000 / canboat PGN database |
 | 130316 | Temperature Extended Range | Modern successor to PGN 130312, carrying the same temperature data with wider range and finer resolution. An emitter may route the five enum-routed temperature paths through 130316 instead of 130312 |
 | 130312 | Temperature (enum-routed) | `environment.outside.temperature`, `dewPointTemperature`, `apparentWindChillTemperature`, `theoreticalWindChillTemperature`, `heatIndexTemperature` |
 | 130313 | Humidity | `environment.outside.relativeHumidity` |
@@ -150,9 +156,9 @@ Notes:
   130323, but this plugin emits Signal K deltas only and does not bridge it.
   Reaching any PGN is the job of a companion converter.
 - `environment.outside.airDensity` sits on a canonical Signal K path, but no
-  NMEA2000 PGN carries air density, so it stays Signal K only.
+  NMEA 2000 PGN carries air density, so it stays Signal K only.
 
-### Bridging producer-namespaced paths to NMEA2000
+### Bridging producer-namespaced paths to NMEA 2000
 
 The canonical `environment.outside.*` leaves bridge to PGNs when the companion
 [`signalk-nmea2000-emitter-cannon`](https://github.com/NearlCrews/signalk-nmea2000-emitter-cannon)
@@ -162,13 +168,13 @@ cannon's `WIND_TRUE_GROUND` conversion, which is not in that preset and must be
 enabled separately.
 
 The producer-namespaced `environment.weather.*` paths mostly do not bridge to
-NMEA2000. The cannon has no generic path-to-PGN setting: each conversion is a
+NMEA 2000. The cannon has no generic path-to-PGN setting: each conversion is a
 fixed, named module. The one exception is this plugin's synthetic apparent wind
 (`environment.weather.windSpeedApparent` / `windAngleApparent`), which the
 cannon's opt-in `WIND_WEATHER_APPARENT` conversion bridges to PGN 130306; that
 conversion is off by default so it cannot compete with a real masthead
 anemometer. Every other `environment.weather.*` value reaches Signal K
-consumers only, because the NMEA2000 standard defines no PGN field for it.
+consumers only, because the NMEA 2000 standard defines no PGN field for it.
 
 ## Notifications
 
@@ -210,7 +216,9 @@ after a configuration change), the plugin writes every owned path once.
 Enabled bands publish their current state, and disabled bands publish `normal`,
 so an alert raised by a previous run clears instead of staying lit. Disabling a
 category and stopping the plugin also clear the paths it owns. After the first
-pass, only genuine transitions are emitted.
+pass, the plugin sends transitions, including the start and end of a stale
+period. The first fresh observation removes the age label even if the same
+hazard remains active.
 
 The `message` field packs adjacent context so a chartplotter banner is
 actionable on its own:
@@ -227,12 +235,46 @@ Optional fields drop out cleanly when the provider does not supply them: a wind
 notification with no gust data just omits the `gusts ...` segment. Every message
 is capped at 80 characters (with a `…` suffix on
 overflow) so it renders cleanly across the chartplotter fleet that bridges
-through `signalk-to-nmea2000` to NMEA 2000 Alert PGN 126985.
+through `signalk-nmea2000-emitter-cannon` to NMEA 2000 Alert PGN 126985.
+
+### Optional visual warnings
+
+The master notification switch also controls these limits. Enter a positive
+threshold in the panel or the corresponding `advisories` configuration field.
+Zero disables the limit. Each field maps to the same suffix under
+`notifications.environment.virtualWeather.*` and emits a visual `warn`.
+
+| Field | Trigger |
+| --- | --- |
+| `pressureFall` | Three-hour fall reaches the limit in Pa |
+| `waveHeight` | Significant wave height reaches the limit in m |
+| `swellHeight` | Swell height reaches the limit in m |
+| `shortPeriod` | Mean wave period falls to or below the limit in s with positive wave height |
+| `pressureDifference` | Absolute pressure difference reaches the limit in Pa |
+| `temperatureDifference` | Absolute outside air temperature difference reaches the limit in K |
+| `windDifference` | Absolute ground-referenced wind speed difference reaches the limit in m/s |
+
+Choose thresholds for your vessel. The warnings are advisory. Once active,
+a high limit clears below 90% of its threshold and a short period clears above
+110%. Missing values on a fresh update clear their warnings. A stale feed
+marks active warnings with the age at the time the feed went stale.
+
+Pressure history uses only Open-Meteo or Met.no as the sole active source.
+It stays in memory, resets on restart or a gap over 65 minutes, and uses
+linear interpolation between samples around the three-hour mark. Movement
+between weather systems can also change the reading. Wave and swell warnings
+require the optional marine layer.
+
+The comparison uses the selected NMEA reading or the newest matching alternate
+source no more than two minutes old. It recognizes N2K, NMEA2000, NMEA0183,
+Canboat, CanboatJS and Actisense source labels. It excludes apparent wind and
+water-referenced wind. Differences can reflect time, location or sensor height.
+The plugin never changes source priorities.
 
 ### Bridging to NMEA 2000 Alert PGNs
 
 Signal K notifications round-trip to N2K Alert PGNs 126983 (Alert) and 126985
-(Alert Text) only when the separate `signalk-to-nmea2000` plugin is installed
+(Alert Text) only when the separate `signalk-nmea2000-emitter-cannon` plugin is installed
 on the server. This plugin produces SK-native deltas only: it does not bridge
 to N2K itself. Notifications still render in the Signal K Data Browser and any
 SK webapp regardless.

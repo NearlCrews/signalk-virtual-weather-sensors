@@ -801,7 +801,9 @@ describe('WeatherNotifier: staleness marking', () => {
     const notifier = makePrimedNotifier();
     publish(notifier, snapshot({ beaufortScale: 12, windSpeed: 35, pressure: 99800 }));
 
-    const marked = notifier.markStale('data 75 min old');
+    const evaluation = notifier.markStale('data 75 min old');
+    const marked = evaluation.transitions;
+    evaluation.commit();
     expect(marked.map((p) => p.path).sort()).toEqual(
       [
         NOTIFICATION_PATHS.WIND_GALE,
@@ -817,22 +819,39 @@ describe('WeatherNotifier: staleness marking', () => {
     }
 
     // Latched: one marking per stale episode, not one per emission tick.
-    expect(notifier.markStale('data 80 min old')).toEqual([]);
+    expect(notifier.markStale('data 80 min old').transitions).toEqual([]);
   });
 
   it('emits nothing when no band is active', () => {
     const notifier = makePrimedNotifier();
     publish(notifier, snapshot({ beaufortScale: 2 }));
-    expect(notifier.markStale('data 75 min old')).toEqual([]);
+    expect(notifier.markStale('data 75 min old').transitions).toEqual([]);
+  });
+
+  it('marks the last confirmed reading when the same band persists', () => {
+    const notifier = makePrimedNotifier();
+    publish(notifier, snapshot({ beaufortScale: 8, windSpeed: 18 }));
+    expect(publish(notifier, snapshot({ beaufortScale: 9, windSpeed: 22 }))).toEqual([]);
+    const stale = notifier.markStale('data 75 min old');
+    expect(stale.transitions).toHaveLength(1);
+    expect(stale.transitions[0]).toMatchObject({
+      value: { message: expect.stringContaining('22 m/s') },
+    });
   });
 
   it('re-arms after fresh data arrives', () => {
     const notifier = makePrimedNotifier();
     publish(notifier, snapshot({ beaufortScale: 12 }));
-    expect(notifier.markStale('data 75 min old').length).toBe(3);
+    const stale = notifier.markStale('data 75 min old');
+    expect(stale.transitions).toHaveLength(3);
+    stale.commit();
 
-    publish(notifier, snapshot({ beaufortScale: 12 }));
-    expect(notifier.markStale('data 75 min old').length).toBe(3);
+    const fresh = snapshot({ beaufortScale: 12 });
+    const recovered = publish(notifier, fresh);
+    expect(recovered).toHaveLength(3);
+    expect(recovered.every((entry) => !readValue(entry).message.includes('min old'))).toBe(true);
+    expect(publish(notifier, fresh)).toEqual([]);
+    expect(notifier.markStale('data 75 min old').transitions).toHaveLength(3);
   });
 });
 

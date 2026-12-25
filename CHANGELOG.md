@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+<a id="v1160"></a>
+
+## [1.16.0] - 2026-12-25
+
+### Added
+
+- The status panel shows observation age, request latency, consecutive failures
+  and merge participation for individual providers.
+- Single-source Open-Meteo and Met.no sessions publish three-hour pressure
+  changes in pascals after enough continuous observations.
+- Optional visual warnings cover falling pressure, significant wave height,
+  swell height, short wave periods and differences from fresh onboard NMEA
+  readings. Existing installations keep these warnings off.
+- The panel estimates daily AccuWeather calls from polling cadence and recent
+  movement between location cells. It suggests a longer interval when possible.
+
 ### Changed
 
 - The v2 Weather API no longer returns `outside.absoluteHumidity`. The server
@@ -17,12 +33,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Every scheduled check runs from one workflow. GitHub switches off a scheduled
   workflow after 60 quiet days, which would also have stopped its push and pull
   request runs.
-- Development tools move to releases without open security advisories. webpack is
-  held at 5.113 until a `signalk-nearlcrews-ui` release reads bundles built with
-  5.114.
+- The panel uses `signalk-nearlcrews-ui` 0.15.0 and webpack 5.114.4. License
+  checks now compare the notices with the actual production build.
+- Signal K CI explicitly tests Linux, Linux ARM64, macOS, and Windows.
 
 ### Fixed
 
+- Signal K sees startup failures immediately. An immediate stop cannot leave
+  behind a new emission timer or a registered weather provider.
+- Weather alerts retry after a failed publication. Stale alerts show the age
+  of the observation and lose the age label when fresh data returns.
+- Merged weather uses the severe condition's own description, even when the
+  primary provider reports clear skies.
+- The panel key test shares the rolling AccuWeather budget with normal requests.
+  The status endpoint redacts provider errors and reports emission failures.
+- The past hour of rain requires four distinct, consecutive 15-minute readings
+  with nonnegative depths.
+- Optional readings clear when a fresh observation no longer supplies them,
+  including sea-state data when the vessel moves inland.
 - Weather and sea-state values are cleared when the plugin stops or is disabled.
   The last readings used to stay in Signal K as if current until the server
   restarted.
@@ -2204,7 +2232,8 @@ First production release of signalk-virtual-weather-sensors: a comprehensive wea
 
 **For technical support and feature requests, please visit the GitHub repository.**
 
-[Unreleased]: https://github.com/NearlCrews/signalk-virtual-weather-sensors/compare/v1.15.1...HEAD
+[Unreleased]: https://github.com/NearlCrews/signalk-virtual-weather-sensors/compare/v1.16.0...HEAD
+[1.16.0]: https://github.com/NearlCrews/signalk-virtual-weather-sensors/compare/v1.15.1...v1.16.0
 [1.15.1]: https://github.com/NearlCrews/signalk-virtual-weather-sensors/compare/v1.15.0...v1.15.1
 [1.15.0]: https://github.com/NearlCrews/signalk-virtual-weather-sensors/compare/v1.14.0...v1.15.0
 [1.14.0]: https://github.com/NearlCrews/signalk-virtual-weather-sensors/compare/v1.13.5...v1.14.0

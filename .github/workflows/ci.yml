@@ -23,9 +23,9 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24.22.0
+          node-version: 24.24.0
           package-manager-cache: false
-      - run: npx --yes npm@12.2.0 ci
+      - run: npx --yes npm@12.2.3 ci
       # Normally under two minutes. Some runners get an Ubuntu mirror so slow that this has taken over
       # twenty, so stop early: a rerun gets another machine.
       - run: npx playwright install --with-deps chromium firefox webkit
@@ -41,8 +41,8 @@ jobs:
       # `prepublishOnly` when it publishes a packed tarball), and the scheduled
       # dependency-audit job in workflow-security.yml surfaces a new
       # development advisory weekly.
-      - run: npx --yes npm@12.2.0 run verify
-      - run: npx --yes npm@12.2.0 run test:browser:cross:built
+      - run: npx --yes npm@12.2.3 run verify
+      - run: npx --yes npm@12.2.3 run test:browser:cross:built
       - name: Upload coverage reports to Codecov
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
@@ -86,12 +86,12 @@ jobs:
           package-manager-cache: false
       # npm 12 starts at Node 22.22.2. Use the newest npm 11 release in this
       # runtime-floor lane so Node 20.18 is exercised by a supported npm.
-      - run: npx --yes npm@11.21.1 ci
-      - run: npx --yes npm@11.21.1 run build
+      - run: npx --yes npm@11.21.3 ci
+      - run: npx --yes npm@11.21.3 run build
       # Turns "it compiled" into "it loads and constructs" on the runtime
       # floor: imports the built bundle, builds the plugin object, and checks
       # the surface signalk-server calls into, including the schema() fallback.
-      - run: npx --yes npm@11.21.1 run check:runtime
+      - run: npx --yes npm@11.21.3 run check:runtime
       # The unit suite is skipped here, by design and out loud. Vitest 5
       # declares node ^22.12.0 || ^24.0.0 || >=26.0.0, so
       # scripts/run-unit-tests.mjs prints a notice naming that floor and exits
@@ -100,7 +100,7 @@ jobs:
       # and scripts/test-unit-test-toolchain.mjs pins them at their
       # boundaries. Running it here proves the guard reports rather than
       # fails; the suite itself runs in the verify lane on Node 24.
-      - run: npx --yes npm@11.21.1 test
+      - run: npx --yes npm@11.21.3 test
 
   signalk-admin:
     # Installs the packed tarball into a real signalk-server, starts it, and
@@ -124,12 +124,12 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24.22.0
+          node-version: 24.24.0
           package-manager-cache: false
-      - run: npx --yes npm@12.2.0 ci
-      - run: npx --yes npm@12.2.0 run build
+      - run: npx --yes npm@12.2.3 ci
+      - run: npx --yes npm@12.2.3 run build
       - name: Pack the plugin
-        run: npx --yes npm@12.2.0 pack --ignore-scripts --pack-destination "$RUNNER_TEMP"
+        run: npx --yes npm@12.2.3 pack --ignore-scripts --pack-destination "$RUNNER_TEMP"
       - name: Install into Signal K ${{ matrix.signalk_server }}
         env:
           SIGNALK_SERVER_VERSION: ${{ matrix.signalk_server }}
@@ -145,8 +145,13 @@ jobs:
           (
             cd "$host"
             npm init --yes > /dev/null
-            npm install "signalk-server@${SIGNALK_SERVER_VERSION}"
+            npm install --save-exact "signalk-server@${SIGNALK_SERVER_VERSION}"
             npm install "$RUNNER_TEMP"/signalk-virtual-weather-sensors-*.tgz --ignore-scripts
+            installed=$(node -p "require('signalk-server/package.json').version")
+            echo "Testing Signal K $installed"
+            if [[ "$SIGNALK_SERVER_VERSION" != latest && "$installed" != "$SIGNALK_SERVER_VERSION" ]]; then
+              exit 1
+            fi
           )
           # npm may hoist the Admin package even though signalk-server serves it
           # from its dependency-local path. Link it back to that location.
@@ -179,7 +184,7 @@ jobs:
             exit 1
           fi
           cd "$GITHUB_WORKSPACE"
-          if ! npx --yes npm@12.2.0 run test:integration; then
+          if ! npx --yes npm@12.2.3 run test:integration; then
             cat "$RUNNER_TEMP/signalk.log"
             exit 1
           fi

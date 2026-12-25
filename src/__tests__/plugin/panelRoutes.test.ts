@@ -13,9 +13,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PluginInstance } from '../../plugin/instance.js';
 import { PANEL_OPENAPI, registerPanelRoutes } from '../../plugin/panelRoutes.js';
 
+import { RollingRequestWindow } from '../../services/quota/RollingRequestWindow.js';
+
 // Build a minimal PluginInstance stub with only the fields panelRoutes reads.
 function makeInstance(): PluginInstance {
+  const window = new RollingRequestWindow();
   return {
+    getRequestWindow: () => window,
+    dailyApiQuota: 50,
+    lifecycleController: null,
+    emissionError: null,
+    publishedPaths: new Map(),
     weatherService: null,
     pathMapper: null,
     marinePathMapper: null,
@@ -122,6 +130,26 @@ describe('panelRoutes: /api/test-key rate limiter', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.useRealTimers();
+  });
+
+  it('charges even a failed key test and rejects further probes at the shared limit', async () => {
+    const instance = makeInstance();
+    instance.dailyApiQuota = 2;
+    instance.getRequestWindow().tryAcquire(2);
+    const router = makeRouter();
+    registerPanelRoutes(router as never, instance);
+    const handler = router.getHandler('POST', '/api/test-key');
+    if (!handler) throw new Error('missing handler');
+    const req = { body: { apiKey: 'A'.repeat(20) } };
+    await handler(req, makeRes());
+    expect(instance.getRequestWindow().countLast24h()).toBe(2);
+    const res = makeRes();
+    await handler(req, res);
+    expect(res.capturedStatus).toBe(429);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    const status = makeRes();
+    router.getHandler('GET', '/api/status')?.({}, status);
+    expect(status.capturedJson).toMatchObject({ quotaUsedLast24h: 2 });
   });
 
   it('returns 429 after TEST_KEY_RATE_LIMIT calls in the same minute window', async () => {

@@ -5,6 +5,7 @@
 
 import type { Delta, Meta, PathValue, SourceRef } from '@signalk/server-api';
 import { NOTIFICATION_PATHS, SIGNALK_PATHS, UNITS } from '../constants/index.js';
+import { advisoryMeta } from '../notifications/Advisories.js';
 import type { Logger, WeatherData } from '../types/index.js';
 import { buildMetaDelta as buildSkMetaDelta, buildValuesDelta, me, pv } from '../utils/skDelta.js';
 import { NMEA2000Validator } from '../utils/validation.js';
@@ -166,6 +167,11 @@ const NON_CANONICAL_META: ReadonlyArray<Meta> = [
     description:
       'Plain-language summary of current conditions from the weather provider (AccuWeather WeatherText or Open-Meteo WMO weather code).',
   }),
+  me(SIGNALK_PATHS.ENVIRONMENT.WEATHER.PRESSURE_CHANGE_3H, {
+    units: 'Pa',
+    displayName: 'Three-hour pressure change',
+    description: 'Model pressure now minus pressure three hours earlier along the vessel track.',
+  }),
   me(SIGNALK_PATHS.ENVIRONMENT.WEATHER.PRESSURE_TENDENCY, {
     // No `units`: the value is a discrete signum (-1, 0, +1), not a measurement.
     // Same convention as `uvIndex`, `beaufortScale`, `heatStressIndex`,
@@ -256,7 +262,12 @@ const NOTIFICATION_META: ReadonlyArray<Meta> = [
 ];
 
 /** Combined meta for the one-shot delta: non-canonical paths, canonical leaf overrides, and notification paths. */
-const ALL_META: Meta[] = [...NON_CANONICAL_META, ...CANONICAL_LEAF_META, ...NOTIFICATION_META];
+const ALL_META: Meta[] = [
+  ...NON_CANONICAL_META,
+  ...CANONICAL_LEAF_META,
+  ...NOTIFICATION_META,
+  ...advisoryMeta(false),
+];
 
 /** `WeatherData` fields that hold a publishable scalar. */
 type LeafField = {
@@ -350,7 +361,7 @@ export class NMEA2000PathMapper {
    * is logged, because a clamped path would otherwise disagree silently with
    * the notification message built from the same snapshot.
    */
-  public mapToSignalKPaths(weatherData: WeatherData): Delta {
+  public mapToSignalKPaths(weatherData: WeatherData, pressureChange?: number): Delta {
     const sanitizedData = NMEA2000Validator.sanitizeForNMEA2000(
       weatherData,
       (field, reading, published) => {
@@ -362,6 +373,8 @@ export class NMEA2000PathMapper {
       }
     );
     const values: PathValue[] = [];
+    if (Number.isFinite(pressureChange))
+      values.push(pv(SIGNALK_PATHS.ENVIRONMENT.WEATHER.PRESSURE_CHANGE_3H, pressureChange));
     for (const [path, field, scale] of EMITTED_LEAVES) {
       const value = sanitizedData[field];
       if (value === undefined) continue;

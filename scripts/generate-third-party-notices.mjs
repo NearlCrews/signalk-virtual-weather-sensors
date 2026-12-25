@@ -1,4 +1,3 @@
-import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 
@@ -41,20 +40,8 @@ const RUNTIME_PACKAGES = ['webpack'];
 
 /** Ask webpack which packages it actually bundles, rather than guessing. */
 function bundledPackageNames() {
-  const result = spawnSync(
-    process.execPath,
-    ['node_modules/webpack-cli/bin/cli.js', '--config', 'webpack.config.cjs', '--json'],
-    {
-      cwd: new URL('.', repositoryDir).pathname,
-      encoding: 'utf8',
-      maxBuffer: 512 * 1024 * 1024,
-    }
-  );
-  if (result.status !== 0) {
-    process.stderr.write(result.stderr ?? '');
-    throw new Error('webpack did not produce a module list.');
-  }
-  const stats = JSON.parse(result.stdout);
+  const stats = JSON.parse(readFileSync(new URL('.tmp/panel-stats.json', repositoryDir), 'utf8'));
+  if (!stats.modules?.length) throw new Error('Build the panel before checking licenses.');
   const names = new Set(RUNTIME_PACKAGES);
   // Recurse. Module concatenation nests the records it merged under
   // `modules`, and those nested records carry an empty `chunks` array, so a
@@ -136,21 +123,11 @@ if (checkOnly) {
       `THIRD_PARTY_NOTICES.md was generated for a different signalk-nearlcrews-ui than ${sharedUiVersion}; run npm run licenses.`
     );
   }
-  // Every package the file names must still resolve with the license it
-  // claims, which catches a relicense or a removal without paying for a
-  // webpack build.
-  const listed = [...current.matchAll(/^## (\S+)$/gm)].map((match) => match[1]);
-  if (listed.length === 0) throw new Error('THIRD_PARTY_NOTICES.md lists no packages.');
-  for (const name of listed) {
-    if (!existsSync(new URL(`node_modules/${name}/package.json`, repositoryDir))) {
-      throw new Error(`THIRD_PARTY_NOTICES.md names ${name}, which is no longer installed.`);
-    }
-    const declared = licenseIdFor(name);
-    if (!current.includes(`## ${name}\n\nLicense: ${declared}\n`)) {
-      throw new Error(`${name} now declares ${declared}; run npm run licenses.`);
-    }
+  const names = bundledPackageNames();
+  if (current !== `${render(names)}\n`) {
+    throw new Error('Bundled dependencies or licenses changed. Run npm run licenses.');
   }
-  process.stdout.write(`Third-party notices cover ${listed.length} bundled packages.\n`);
+  process.stdout.write(`Third-party notices cover ${names.length} bundled packages.\n`);
 } else {
   const names = bundledPackageNames();
   if (names.length === 0) throw new Error('webpack reported no bundled packages.');

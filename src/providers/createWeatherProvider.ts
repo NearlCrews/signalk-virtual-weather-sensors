@@ -62,5 +62,5 @@ export function createWeatherProvider(
     if (primary === undefined) throw new Error('Unreachable provider selection state');
     return PROVIDER_CATALOG[primary].construct(config, logger, runtime);
   }
-  return new MergingWeatherProvider(children, forecastChildren, logger);
+  return new MergingWeatherProvider(children, forecastChildren, logger, runtime?.monitor);
 }

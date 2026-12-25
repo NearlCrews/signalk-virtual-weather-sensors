@@ -6,9 +6,15 @@ import {
   RELATIVE_AGE_EN,
   RelativeAge,
   Section,
+  Stack,
   StatusIndicator,
+  Text,
 } from 'signalk-nearlcrews-ui';
-import { PLUGIN_DISPLAY_NAME } from '../../constants/notifications-shared.js';
+import {
+  ADVISORIES,
+  CONFIG_DEFAULTS,
+  PLUGIN_DISPLAY_NAME,
+} from '../../constants/notifications-shared.js';
 import type { PanelStatusResponse } from '../../types/index.js';
 import styles from './StatusDashboard.module.css';
 
@@ -90,7 +96,7 @@ function StatusMetrics({ status, stale }: MetricsProps): React.ReactElement {
       // was one minute old. Report n/a rather than a number known to be wrong.
       label: 'Since last fetch',
       value: stale || status?.lastUpdateMinutesAgo == null ? NA : status.lastUpdateMinutesAgo,
-      unit: 'minutes',
+      unit: status?.lastUpdateMinutesAgo === 1 ? 'minute' : 'minutes',
     },
     {
       label: 'Weather API',
@@ -113,6 +119,61 @@ function StatusMetrics({ status, stale }: MetricsProps): React.ReactElement {
         />
       ))}
     </MetricGrid>
+  );
+}
+
+function ProviderDetails({
+  data,
+}: {
+  data: NonNullable<PanelStatusResponse['diagnostics']>;
+}): React.ReactElement {
+  const { quota, pressureChangePa, differences } = data;
+  const readings = (Object.keys(differences) as (keyof typeof differences)[]).map(
+    (key) =>
+      `${ADVISORIES[key].label} ${Number(differences[key]?.toFixed(2))} ${ADVISORIES[key].unit}`
+  );
+  return (
+    <Stack gap={2}>
+      <Text as="p">
+        <strong>Provider health</strong>
+      </Text>
+      {data.providers.map((row) => (
+        <Text key={row.name} as="p" size="sm">
+          <strong>{row.name}</strong> · {row.result} ·{' '}
+          {row.ageMinutes === null ? 'No observation' : `${row.ageMinutes} min old`}
+          {row.latencyMs !== null && ` · ${row.latencyMs} ms`} · {row.failures} consecutive{' '}
+          {row.failures === 1 ? 'failure' : 'failures'}
+        </Text>
+      ))}
+      {quota && (
+        <Stack gap={1}>
+          {quota.projected > quota.limit && (
+            <StatusIndicator tone="warning">Polling may exceed quota</StatusIndicator>
+          )}
+          <Text as="p" size="sm">
+            AccuWeather · {quota.remaining} calls left now · estimated {quota.projected} of{' '}
+            {quota.limit} calls per day (
+            {quota.movement === 'unknown' ? 'assuming movement' : quota.movement}).
+            {quota.projected > quota.limit &&
+              (quota.suggestedMinutes &&
+              quota.suggestedMinutes <= CONFIG_DEFAULTS.UPDATE_FREQUENCY_MAX
+                ? ` Allow at least ${quota.suggestedMinutes} minutes between polls.`
+                : ' No supported interval fits this estimate.')}{' '}
+            Forecasts, retries and key tests cost extra.
+          </Text>
+        </Stack>
+      )}
+      {pressureChangePa !== undefined && (
+        <Text as="p" size="sm">
+          Pressure change over 3 hours · {pressureChangePa} Pa
+        </Text>
+      )}
+      <Text as="p" size="sm" tone="muted">
+        {readings.length
+          ? `Onboard comparison · ${readings.join(' · ')}`
+          : 'No fresh matching NMEA instrument readings.'}
+      </Text>
+    </Stack>
   );
 }
 
@@ -151,7 +212,10 @@ export default function StatusDashboard({
        */}
       <LiveRegion message={stale ? STALE_ANNOUNCEMENT : ''} />
 
-      <StatusMetrics status={status} stale={stale} />
+      <Stack gap={3}>
+        <StatusMetrics status={status} stale={stale} />
+        {!stale && status?.diagnostics && <ProviderDetails data={status.diagnostics} />}
+      </Stack>
     </Section>
   );
 }

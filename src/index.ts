@@ -8,8 +8,10 @@
 import { join } from 'node:path';
 import type { Plugin, ServerAPI } from '@signalk/server-api';
 import { DEFAULT_CONFIG, ERROR_CODES, PLUGIN } from './constants/index.js';
-import { MarinePathMapper } from './mappers/MarinePathMapper.js';
+import { readAdvisories } from './constants/notifications-shared.js';
+import { MARINE_SOURCE, MarinePathMapper } from './mappers/MarinePathMapper.js';
 import { NMEA2000PathMapper } from './mappers/NMEA2000PathMapper.js';
+import { Advisories } from './notifications/Advisories.js';
 import { WeatherNotifier } from './notifications/WeatherNotifier.js';
 import {
   clearPublishedValues,
@@ -23,6 +25,9 @@ import { pluginSchema, pluginUiSchema } from './plugin/schema.js';
 import { createWeatherProvider } from './providers/createWeatherProvider.js';
 import { supportsForecasts } from './providers/WeatherProvider.js';
 import { OpenMeteoMarineService } from './services/OpenMeteoMarineService.js';
+import { ProviderMonitor } from './services/ProviderMonitor.js';
+import { RequestWindowStore } from './services/quota/RequestWindowStore.js';
+import { RollingRequestWindow } from './services/quota/RollingRequestWindow.js';
 import { WarningsService } from './services/WarningsService.js';
 import { WeatherProviderAdapter } from './services/WeatherProviderAdapter.js';
 import { WeatherService } from './services/WeatherService.js';
@@ -38,7 +43,21 @@ import { ConfigurationValidator } from './utils/validation.js';
  * @returns Signal K Plugin interface
  */
 export default function createPlugin(app: ServerAPI): Plugin {
+  // One lazy, plugin-wide budget, including panel probes before start and
+  // across restarts. Never store the candidate API key in the quota file.
+  let requestWindow: RollingRequestWindow | undefined;
   const instance: PluginInstance = {
+    dailyApiQuota: DEFAULT_CONFIG.DAILY_API_QUOTA,
+    getRequestWindow: () => {
+      if (!requestWindow) {
+        const path = getQuotaStatePath(app, instance.logger);
+        const store = path ? new RequestWindowStore(path, instance.logger) : undefined;
+        requestWindow = new RollingRequestWindow(Date.now(), store?.load(), (snapshot) =>
+          store?.save(snapshot)
+        );
+      }
+      return requestWindow;
+    },
     weatherService: null,
     weatherProviderAdapter: null,
     lifecycleController: null,
@@ -52,6 +71,7 @@ export default function createPlugin(app: ServerAPI): Plugin {
     state: 'stopped',
     startTime: null,
     logger: createLogger(app),
+    emissionError: null,
     publishedPaths: new Map(),
     cachedDelta: null,
     cachedWeatherDataRef: null,
@@ -69,29 +89,17 @@ export default function createPlugin(app: ServerAPI): Plugin {
     name: PLUGIN.DISPLAY_NAME,
     description: PLUGIN.DESCRIPTION,
 
-    start: async (
-      settings: object,
-      _restartPlugin: (newConfiguration: object) => void
-    ): Promise<void> => {
+    // Signal K calls start synchronously. A throw lets the server roll back
+    // provider registrations and report a failed start.
+    start: (settings: object): void => {
+      if (isPluginAlreadyRunning(instance)) return;
       try {
         logPluginStarting(instance, settings);
-
-        if (isPluginAlreadyRunning(instance)) {
-          return;
-        }
-
-        if (instance.weatherProviderRegistered && !unregisterWeatherProvider(instance, app)) {
-          throw new Error('A previous weather provider registration could not be removed');
-        }
-
         const config = initializePlugin(instance, settings);
-        await startServices(instance, config, app);
+        startServices(instance, config, app);
         finalizePluginStart(instance, config, app);
       } catch (error) {
-        // The Signal K plugin contract reports startup failures via
-        // setPluginError; rethrowing here would surface as an unhandled
-        // promise rejection because signalk-server doesn't await start().
-        await handleStartupError(instance, error, settings, app);
+        rollbackStartup(instance, app, error);
       }
     },
 
@@ -103,13 +111,9 @@ export default function createPlugin(app: ServerAPI): Plugin {
 
         instance.lifecycleController?.abort(new DOMException('Plugin stopping', 'AbortError'));
 
-        const unregistered = unregisterWeatherProvider(instance, app);
-
+        // Signal K removes the registered provider before invoking stop.
+        instance.weatherProviderRegistered = false;
         await cleanup(instance, app);
-
-        if (!unregistered) {
-          throw new Error('Unable to unregister the Signal K weather provider');
-        }
 
         const uptime = elapsedSinceMs(instance.startTime?.getTime() ?? null) ?? 0;
 
@@ -201,15 +205,16 @@ function initializePlugin(instance: PluginInstance, settings: unknown): PluginCo
   instance.startTime = new Date();
   instance.lifecycleController = new AbortController();
   const config = validateAndNormalizeSettings(settings, instance.logger);
+  instance.dailyApiQuota = config.dailyApiQuota;
   instance.logger.addSensitiveValue?.(config.accuWeatherApiKey);
   return config;
 }
 
-async function startServices(
+function startServices(
   instance: PluginInstance,
   config: PluginConfiguration,
   app: ServerAPI
-): Promise<void> {
+): void {
   // Route every WeatherService banner write through the entry-point dedupe so
   // a repeated quota or auth message lands one banner per unique string, not
   // one per fetch attempt. The sink updates `instance.lastBanner` so the next
@@ -223,9 +228,11 @@ async function startServices(
   // AccuWeather when chosen with a key). For AccuWeather this is one shared
   // instance so the current-conditions loop and the on-demand forecast adapter
   // draw from a single rolling-24h quota window.
+  const monitor = new ProviderMonitor(config.updateFrequency);
   const provider = createWeatherProvider(config, instance.logger, {
+    monitor,
     signal: instance.lifecycleController?.signal,
-    quotaStatePath: getQuotaStatePath(app, instance.logger),
+    requestWindow: instance.getRequestWindow(),
   });
   instance.sourceRef = toSourceRef(provider.sourceRef);
   // Optional sea-state layer (keyless Open-Meteo Marine), independent of the
@@ -241,6 +248,7 @@ async function startServices(
     instance.marinePathMapper = new MarinePathMapper(instance.logger);
   }
   instance.weatherService = new WeatherService(app, config, instance.logger, {
+    monitor,
     weatherProvider: provider,
     setBanner: bannerSink,
     marineService,
@@ -250,8 +258,11 @@ async function startServices(
   // Construct the notifier even when notifications are disabled at the master
   // level so a hot-reload from disabled -> enabled does not need a restart.
   // `evaluate()` short-circuits when `config.notifications.enabled` is false.
+  instance.advisories = new Advisories(
+    config.notifications.enabled ? (config.advisories ?? {}) : {}
+  );
   instance.notifier = new WeatherNotifier(config.notifications, instance.logger);
-  await instance.weatherService.start();
+  instance.weatherService.start();
 
   // Register the Signal K v2 Weather API provider. All forecast-capable
   // providers advertise it: Open-Meteo, Met.no, AccuWeather, and merged mode
@@ -287,7 +298,7 @@ function finalizePluginStart(
   app: ServerAPI
 ): void {
   // startServices() either assigns weatherService or throws (caught upstream
-  // and routed to handleStartupError, which skips this function). Reaching
+  // and routed to rollbackStartup, which skips this function). Reaching
   // here with weatherService still null is a programmer error.
   const { weatherService } = instance;
   if (!weatherService) {
@@ -304,60 +315,30 @@ function finalizePluginStart(
   });
 }
 
-async function handleStartupError(
-  instance: PluginInstance,
-  error: unknown,
-  settings: unknown,
-  app: ServerAPI
-): Promise<void> {
+function rollbackStartup(instance: PluginInstance, app: ServerAPI, error: unknown): never {
   instance.state = 'error';
   instance.lifecycleController?.abort(new DOMException('Plugin startup failed', 'AbortError'));
-  const errorMessage = toErrorMessage(error);
-
-  instance.logger('error', 'Failed to start plugin', {
-    error: errorMessage,
-    settingsProvided: typeof settings === 'object' && settings !== null,
-    settingsKeys: typeof settings === 'object' && settings !== null ? Object.keys(settings) : [],
+  instance.lifecycleController = null;
+  if (instance.emissionTimer) clearInterval(instance.emissionTimer);
+  instance.emissionTimer = null;
+  // No fetch or emission can have run during synchronous startup. Detach
+  // this service now so its asynchronous drain cannot affect a later start.
+  const service = instance.weatherService;
+  instance.weatherService = null;
+  instance.weatherProviderRegistered = false;
+  instance.weatherProviderAdapter = null;
+  instance.pathMapper = null;
+  instance.marinePathMapper = null;
+  instance.advisories = undefined;
+  instance.notifier = null;
+  instance.startTime = null;
+  void service?.stop().catch((cause: unknown) => {
+    instance.logger('error', 'Error stopping weather service', { error: toErrorMessage(cause) });
   });
 
-  // Unregister before cleanup: if registration succeeded but a later start step
-  // threw, cleanup alone would reset the flag without unregistering, leaking the
-  // provider in the server (a later stop() would then skip unregistration).
-  unregisterWeatherProvider(instance, app);
-
-  await cleanup(instance, app);
-
-  // Cleanup resets banner dedupe state. Publish after it completes so the
-  // panel's /api/status endpoint retains the actual startup failure instead of
-  // falling back to "Plugin stopped". The admin UI already prefixes the plugin
-  // display name, so do not repeat the package name here.
-  setBanner(instance, app, 'error', `Startup failed: ${errorMessage}`);
-}
-
-/**
- * Unregister the Signal K weather provider if it was registered this cycle.
- * Lives outside cleanup() because it needs `app` in scope; shared by stop() and
- * handleStartupError so a throw after registration cannot leak the provider in
- * the server. unRegister lives on app.weatherApi with a capital R; the optional
- * chain tolerates an older server.
- * @private
- */
-function unregisterWeatherProvider(instance: PluginInstance, app: ServerAPI): boolean {
-  if (!instance.weatherProviderRegistered) return true;
-  if (typeof app.weatherApi?.unRegister !== 'function') {
-    instance.logger('error', 'Server cannot unregister the active weather provider');
-    return false;
-  }
-  try {
-    app.weatherApi.unRegister(PLUGIN.NAME);
-    instance.weatherProviderRegistered = false;
-    return true;
-  } catch (error) {
-    instance.logger('error', 'Error unregistering weather provider', {
-      error: toErrorMessage(error),
-    });
-    return false;
-  }
+  const message = instance.logger.redact?.(toErrorMessage(error)) ?? 'Weather service failed';
+  setBanner(instance, app, 'error', `Startup failed: ${message}`);
+  throw new Error(message);
 }
 
 /**
@@ -393,6 +374,16 @@ async function cleanup(instance: PluginInstance, app: ServerAPI): Promise<void> 
   } catch (error) {
     instance.logger('error', 'Error clearing weather values', { error: toErrorMessage(error) });
   }
+  for (const marine of [false, true]) {
+    try {
+      instance.advisories?.clear(marine, (values) =>
+        publishNotificationDelta(instance, app, values, marine ? MARINE_SOURCE : instance.sourceRef)
+      );
+    } catch (error) {
+      instance.logger('error', 'Error clearing advisory', { error: toErrorMessage(error) });
+    }
+  }
+  instance.advisories = undefined;
   if (instance.notifier) {
     try {
       const cleared = instance.notifier.clearAll();
@@ -412,6 +403,7 @@ async function cleanup(instance: PluginInstance, app: ServerAPI): Promise<void> 
   instance.cachedMarineDelta = null;
   instance.cachedMarineDataRef = null;
   instance.marineMetaEmitted = false;
+  instance.emissionError = null;
   instance.lastBanner = null;
   instance.lifecycleController = null;
 }
@@ -479,6 +471,9 @@ function validateAndNormalizeSettings(settings: unknown, logger: Logger): Plugin
     // so we forward whatever the operator submitted and let the sanitizer fill
     // in the rest. Routed through `unknown` so the cast cannot pretend the
     // raw value is already a validated NotificationsConfig.
+    ...(rawSettings.advisories !== undefined && {
+      advisories: readAdvisories(rawSettings.advisories),
+    }),
     notifications: rawSettings.notifications as unknown as PluginConfiguration['notifications'],
   };
 

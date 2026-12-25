@@ -13,12 +13,13 @@ import {
   SKVersion,
 } from '@signalk/server-api';
 import { PLUGIN } from '../constants/index.js';
+import { MARINE_SOURCE } from '../mappers/MarinePathMapper.js';
 import type { NMEA2000PathMapper } from '../mappers/NMEA2000PathMapper.js';
 import { isMarineDataEmpty } from '../mappers/OpenMeteoMarineMapper.js';
 import type { NotificationEvaluation } from '../notifications/WeatherNotifier.js';
 import type { WeatherService } from '../services/WeatherService.js';
 import type { PluginConfiguration, WeatherData } from '../types/index.js';
-import { msToWholeMinutes, toErrorMessage } from '../utils/conversions.js';
+import { elapsedSinceMs, msToWholeMinutes, toErrorMessage } from '../utils/conversions.js';
 import { buildValuesDelta, pv } from '../utils/skDelta.js';
 import { type PluginInstance, setBanner } from './instance.js';
 
@@ -48,7 +49,8 @@ export function setupEnhancedEmissionSystem(
       // banner write, and the next successful tick overwrites it with live status.
       const errorMessage = toErrorMessage(error);
       instance.logger('error', 'Error in emission timer', { error: errorMessage });
-      setBanner(instance, app, 'error', `Emission failed: ${errorMessage}`);
+      instance.emissionError = `Emission failed: ${errorMessage}`;
+      setBanner(instance, app, 'error', instance.emissionError);
     }
   }, emissionInterval);
 
@@ -72,18 +74,18 @@ export function emitWeatherTick(instance: PluginInstance, app: ServerAPI): void 
   // WeatherService.getTickBanner; this tick just routes the result through the
   // setBanner dedupe, so identical ticks within the same minute are no-ops and
   // only message changes hit the SK API.
-  //
-  // Pushed BEFORE the no-data short-circuit: a plugin that has never fetched
-  // (no GPS fix, a rejected key, a provider that has never answered) would
-  // otherwise keep whatever banner start() left while the panel's /api/status,
-  // which calls getTickBanner directly, reported something else entirely.
   const banner = weatherService.getTickBanner();
+  try {
+    emitWeatherDelta(instance, app, weatherService, banner.stale);
+  } finally {
+    // Marine data has an independent lifetime, including on a failed publish.
+    emitMarineTick(instance, app);
+  }
+  // A failed mapping is pinned to its snapshot. Do not replace its error
+  // with a healthy banner until the next snapshot maps successfully.
+  if (instance.cachedWeatherDataRef && !instance.cachedDelta && !banner.stale) return;
+  instance.emissionError = null;
   setBanner(instance, app, banner.kind, banner.message);
-
-  emitWeatherDelta(instance, app, weatherService, banner.stale);
-  // The marine layer has its own data, staleness, and meta, so it emits
-  // whatever happened to the weather delta above.
-  emitMarineTick(instance, app);
 }
 
 /**
@@ -108,6 +110,9 @@ function emitWeatherDelta(
   // rank the banner, and re-asking would prune and re-count the rolling quota
   // window a second time on every tick.
   if (stale) {
+    instance.advisories?.weather(weatherData, app, true, (values) =>
+      publishNotificationDelta(instance, app, values)
+    );
     markNotificationsStale(instance, app, weatherService);
     return;
   }
@@ -125,8 +130,8 @@ function emitWeatherDelta(
 
   if (!instance.cachedDelta) return;
 
-  if (evaluation) recordPublishedPaths(instance, instance.cachedDelta);
-  app.handleMessage(PLUGIN.NAME, instance.cachedDelta, SKVersion.v1);
+  if (evaluation) publishSnapshot(instance, app, instance.cachedDelta);
+  else app.handleMessage(PLUGIN.NAME, instance.cachedDelta, SKVersion.v1);
 
   // The notifier returns PathValues only on transition, so a non-empty list
   // here always represents an entry or exit edge.
@@ -138,6 +143,11 @@ function emitWeatherDelta(
   // band believed active with no delta ever having reached the bus, and the
   // entry edge would never re-emit.
   evaluation?.commit();
+  // A failed send must retry the same snapshot on the next tick.
+  instance.cachedWeatherDataRef = weatherData;
+  instance.advisories?.weather(weatherData, app, false, (values) =>
+    publishNotificationDelta(instance, app, values)
+  );
 
   // Ship the static meta block once per plugin lifetime, AFTER the first
   // values delta so admin UIs that render units lazily attach them on first
@@ -171,16 +181,21 @@ function markNotificationsStale(
   // episode lasts as long as the provider outage, and `markStale` would throw
   // that work away on every tick after the first.
   if (!notifier?.needsStaleMark()) return;
-  const ageMs = weatherService.getDataAgeMs();
+  const ageMs =
+    elapsedSinceMs(Date.parse(instance.cachedWeatherDataRef?.timestamp ?? '')) ??
+    weatherService.getDataAgeMs();
   if (ageMs === null) return;
 
   const marked = notifier.markStale(`data ${msToWholeMinutes(ageMs)} min old`);
-  if (marked.length === 0) return;
-
-  publishNotificationDelta(instance, app, marked);
-  instance.logger('info', 'Marked active weather notifications as stale', {
-    count: marked.length,
-  });
+  if (marked.transitions.length > 0) {
+    publishNotificationDelta(instance, app, marked.transitions);
+    instance.logger('info', 'Marked active weather notifications as stale', {
+      count: marked.transitions.length,
+    });
+  }
+  marked.commit();
+  // A clock correction can make the same observation fresh again.
+  instance.cachedWeatherDataRef = null;
 }
 
 /**
@@ -194,34 +209,36 @@ function markNotificationsStale(
 export function publishNotificationDelta(
   instance: PluginInstance,
   app: ServerAPI,
-  values: PathValue[]
+  values: PathValue[],
+  source = instance.sourceRef
 ): void {
-  app.handleMessage(
-    PLUGIN.NAME,
-    buildValuesDelta(values, undefined, instance.sourceRef),
-    SKVersion.v1
-  );
-}
-
-/** Remember the paths of a freshly built values delta for {@link clearPublishedValues}. */
-function recordPublishedPaths(instance: PluginInstance, delta: Delta): void {
-  for (const update of delta.updates) {
-    if (!hasValues(update) || update.$source === undefined) continue;
-    let paths = instance.publishedPaths.get(update.$source);
-    if (!paths) {
-      paths = new Set<Path>();
-      instance.publishedPaths.set(update.$source, paths);
-    }
-    for (const { path } of update.values) paths.add(path);
-  }
+  app.handleMessage(PLUGIN.NAME, buildValuesDelta(values, undefined, source), SKVersion.v1);
 }
 
 /**
- * Send `null` for every value published this start cycle, each under the
- * `$source` that carried it. The server clears a stopped plugin's own source,
- * but these deltas carry a provider's, so without this the last readings would
- * stand as current until the server restarts.
+ * Both mappers produce one complete snapshot per source. Explicitly withdraw
+ * missing readings once, without adding nulls to the keep-alive cache.
  */
+function publishSnapshot(instance: PluginInstance, app: ServerAPI, delta: Delta): void {
+  const update = delta.updates[0];
+  if (!update || !hasValues(update) || !update.$source) {
+    throw new Error('Expected a weather snapshot with a source and values');
+  }
+  const source = update.$source;
+  const paths = new Set<Path>(update.values.map(({ path }) => path));
+  const removed: PathValue[] = [];
+  for (const path of instance.publishedPaths.get(source) ?? []) {
+    if (!paths.has(path)) removed.push(pv(path, null));
+  }
+  const outgoing = removed.length
+    ? { ...delta, updates: [{ ...update, values: [...update.values, ...removed] }] }
+    : delta;
+  if (paths.size || removed.length) app.handleMessage(PLUGIN.NAME, outgoing, SKVersion.v1);
+  if (paths.size) instance.publishedPaths.set(source, paths);
+  else instance.publishedPaths.delete(source);
+}
+
+/** Clear the remaining values on stop, under the source that published them. */
 export function clearPublishedValues(instance: PluginInstance, app: ServerAPI): void {
   for (const [sourceRef, paths] of instance.publishedPaths) {
     const values = [...paths].map((path) => pv(path, null));
@@ -244,7 +261,13 @@ function emitMarineTick(instance: PluginInstance, app: ServerAPI): void {
 
   const marine = instance.weatherService?.getCurrentMarineData();
   if (!marine) return;
-  if (instance.weatherService?.isMarineDataStale()) return;
+  const stale = instance.weatherService?.isMarineDataStale() ?? false;
+  const publish = (values: PathValue[]) =>
+    publishNotificationDelta(instance, app, values, MARINE_SOURCE);
+  if (stale) {
+    instance.advisories?.marine(marine, true, publish);
+    return;
+  }
 
   // Cheap pointer compare first: the steady-state tick (unchanged snapshot)
   // skips the per-field emptiness scan, which only runs on a genuinely new
@@ -252,15 +275,15 @@ function emitMarineTick(instance: PluginInstance, app: ServerAPI): void {
   // tick emits nothing (and the marine meta never ships without real data).
   const marineChanged = marine !== instance.cachedMarineDataRef;
   if (marineChanged) {
+    const delta = isMarineDataEmpty(marine) ? null : mapper.mapToSignalKPaths(marine);
+    publishSnapshot(instance, app, delta ?? buildValuesDelta([], marine.timestamp, MARINE_SOURCE));
+    instance.cachedMarineDelta = delta;
     instance.cachedMarineDataRef = marine;
-    instance.cachedMarineDelta = isMarineDataEmpty(marine)
-      ? null
-      : mapper.mapToSignalKPaths(marine);
+  } else if (instance.cachedMarineDelta) {
+    app.handleMessage(PLUGIN.NAME, instance.cachedMarineDelta, SKVersion.v1);
   }
+  instance.advisories?.marine(marine, false, publish);
   if (!instance.cachedMarineDelta) return;
-
-  if (marineChanged) recordPublishedPaths(instance, instance.cachedMarineDelta);
-  app.handleMessage(PLUGIN.NAME, instance.cachedMarineDelta, SKVersion.v1);
 
   if (!instance.marineMetaEmitted) {
     app.handleMessage(PLUGIN.NAME, mapper.buildMetaDelta(), SKVersion.v1);
@@ -282,8 +305,14 @@ function refreshCachedDelta(
   pathMapper: NMEA2000PathMapper
 ): NotificationEvaluation | null {
   try {
-    instance.cachedDelta = pathMapper.mapToSignalKPaths(weatherData);
-    instance.cachedWeatherDataRef = weatherData;
+    const advisories = instance.advisories;
+    if (advisories && (instance.sourceRef === 'open-meteo' || instance.sourceRef === 'met-no')) {
+      advisories.change = advisories.history.observe(weatherData);
+    }
+    instance.cachedDelta =
+      advisories?.change === undefined
+        ? pathMapper.mapToSignalKPaths(weatherData)
+        : pathMapper.mapToSignalKPaths(weatherData, advisories.change);
     return instance.notifier?.evaluate(weatherData) ?? NO_NOTIFICATIONS;
   } catch (error) {
     // Mapper failure: drop the cached delta so we stop emitting invalid data.
@@ -296,7 +325,8 @@ function refreshCachedDelta(
     });
     instance.cachedDelta = null;
     instance.cachedWeatherDataRef = weatherData;
-    setBanner(instance, app, 'error', `Weather mapping failed: ${errorMessage}`);
+    instance.emissionError = `Weather mapping failed: ${errorMessage}`;
+    setBanner(instance, app, 'error', instance.emissionError);
     return null;
   }
 }

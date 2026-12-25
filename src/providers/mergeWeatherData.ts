@@ -30,7 +30,7 @@
  *   `windGustSpeed: hazard-max` beside `windSpeed: mean` already makes.
  */
 import { deriveBaseWeatherFields } from '../calculators/deriveWeatherFields.js';
-import type { SevereCondition, WeatherData } from '../types/index.js';
+import type { WeatherData } from '../types/index.js';
 import type { NotificationState } from '../types/plugin.js';
 import { calculateGustFactor, normalizeAngle0To2Pi, TWO_PI } from '../utils/conversions.js';
 
@@ -202,15 +202,15 @@ function firstPresent<K extends keyof WeatherData>(
  * Highest-severity present condition, tie-broken by priority order (earlier
  * list element wins). Returns undefined when no element supplies the field.
  */
-function maxSeverity(dataList: ReadonlyArray<WeatherData>): SevereCondition | undefined {
-  let best: SevereCondition | undefined;
+function mostSevereSource(dataList: ReadonlyArray<WeatherData>): WeatherData | undefined {
+  let best: WeatherData | undefined;
   let bestRank = -1;
   for (const d of dataList) {
     const c = d.severeCondition;
     if (c === undefined) continue;
     const rank = STATE_RANK[c.state];
     if (rank > bestRank) {
-      best = c;
+      best = d;
       bestRank = rank;
     }
   }
@@ -327,8 +327,6 @@ const REDUCED_OPTIONAL_FIELDS = [
  */
 const FIRST_PRESENT_OPTIONAL_FIELDS = [
   'wetBulbGlobeTemperature',
-  'description',
-  'weatherIcon',
   'precipitationType',
   'visibilityObstruction',
 ] as const satisfies ReadonlyArray<keyof WeatherData>;
@@ -352,7 +350,13 @@ function optionalFields(
   add('windGustFactor', calculateGustFactor(gustSpeed, mergedWindSpeed));
 
   add('pressureTendency', mergeTendency(collectNums(dataList, 'pressureTendency')));
-  add('severeCondition', maxSeverity(dataList));
+  // Do not qualify a storm warning with another source's clear-sky report.
+  const source = mostSevereSource(dataList);
+  add('severeCondition', source?.severeCondition);
+  const active = source?.severeCondition && source.severeCondition.state !== 'normal';
+  for (const key of ['description', 'weatherIcon'] as const) {
+    add(key, active ? source[key] : firstPresent(dataList, key));
+  }
 
   return opt;
 }

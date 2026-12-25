@@ -3,10 +3,12 @@ import { useCallback, useRef, useState } from 'react';
 // schema cannot drift on label wording, numeric defaults, or key validation
 // bounds.
 import {
+  ADVISORY_KEYS,
   CONFIG_DEFAULTS,
   DEFAULT_NOTIFICATIONS,
   isOpenMeteoActive,
   providerRequiresApiKey,
+  readAdvisories,
   resolveMergeProviders,
   resolveWeatherMode,
   resolveWeatherProvider,
@@ -83,6 +85,7 @@ export function formStateFromConfig(c: unknown): PanelFormState {
     mergeProviders: resolveMergeProviders(cfg.mergeProviders, weatherProvider),
     accuWeatherApiKey,
     openMeteoBaseUrl: typeof cfg.openMeteoBaseUrl === 'string' ? cfg.openMeteoBaseUrl : '',
+    ...(cfg.advisories !== undefined && { advisories: readAdvisories(cfg.advisories) }),
     marineData: bool(cfg.marineData, false),
     updateFrequency: boundedNumber(
       cfg.updateFrequency,
@@ -156,6 +159,7 @@ export function configurationFromForm(
       notifications[key] = form.notifications[key];
     }
   }
+  saveLimits(result, form, baselineForm);
   result.notifications = notifications;
   return result;
 }
@@ -163,6 +167,10 @@ export function configurationFromForm(
 // Field-by-field deep compare. The form is a fixed, shallow shape, so an
 // explicit compare is cheaper and clearer than JSON.stringify and immune to
 // key-order drift.
+function limitsEqual(a: PanelFormState, b: PanelFormState): boolean {
+  return ADVISORY_KEYS.every((key) => (a.advisories?.[key] ?? 0) === (b.advisories?.[key] ?? 0));
+}
+
 function formsEqual(a: PanelFormState, b: PanelFormState): boolean {
   return (
     a.weatherProvider === b.weatherProvider &&
@@ -171,6 +179,7 @@ function formsEqual(a: PanelFormState, b: PanelFormState): boolean {
     a.mergeProviders.every((id, i) => id === b.mergeProviders[i]) &&
     a.accuWeatherApiKey === b.accuWeatherApiKey &&
     a.openMeteoBaseUrl === b.openMeteoBaseUrl &&
+    limitsEqual(a, b) &&
     a.marineData === b.marineData &&
     a.updateFrequency === b.updateFrequency &&
     a.emissionInterval === b.emissionInterval &&
@@ -419,4 +428,19 @@ export function usePanelConfig(
     clearBaseUrlError,
     doSave,
   };
+}
+
+function saveLimits(
+  result: Record<string, unknown>,
+  form: PanelFormState,
+  baselineForm: PanelFormState
+) {
+  if (!limitsEqual(form, baselineForm)) {
+    const limits = { ...openRecord(result.advisories) };
+    for (const key of ADVISORY_KEYS) {
+      if (form.advisories?.[key] !== baselineForm.advisories?.[key])
+        limits[key] = form.advisories?.[key] ?? 0;
+    }
+    result.advisories = limits;
+  }
 }

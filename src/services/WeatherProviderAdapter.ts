@@ -82,6 +82,7 @@ export class WeatherProviderAdapter {
     if (type !== 'daily' && type !== 'point') {
       throw new Error('Invalid weather forecast type');
     }
+    if (options?.maxCount === 0) return [];
     const forecasts =
       type === 'daily'
         ? await this.provider.getDailyForecast(location)
@@ -99,6 +100,7 @@ export class WeatherProviderAdapter {
     // lat/lon, not the vessel position), fetching current conditions there.
     const location = this.toLocation(position);
     this.validateOptions(options);
+    if (options?.maxCount === 0) return [];
     // A single current observation; descending date order is trivially satisfied.
     return this.applyOptions([await this.provider.getObservation(location)], options, 'descending');
   }

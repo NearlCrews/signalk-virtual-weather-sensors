@@ -34,6 +34,7 @@ import {
   toErrorMessage,
 } from '../utils/conversions.js';
 import type { OpenMeteoMarineService } from './OpenMeteoMarineService.js';
+import type { ProviderMonitor } from './ProviderMonitor.js';
 import { SignalKService } from './SignalKService.js';
 
 /** Public, stable shape returned by `getServiceStatus()`. */
@@ -90,6 +91,7 @@ export type BannerSink = (kind: 'status' | 'error', message: string) => void;
  * list. Every absent field gets the same default the positional form used.
  */
 export interface WeatherServiceOptions {
+  readonly monitor?: ProviderMonitor;
   readonly windCalculator?: WindCalculator | undefined;
   readonly weatherProvider?: CurrentWeatherProvider | undefined;
   readonly signalKService?: SignalKService | undefined;
@@ -104,6 +106,7 @@ export interface WeatherServiceOptions {
  * vessel navigation, and wind calculations
  */
 export class WeatherService {
+  private readonly monitor: ProviderMonitor | undefined;
   private readonly app: ServerAPI;
   private readonly config: PluginConfiguration;
   private readonly logger: Logger;
@@ -216,6 +219,10 @@ export class WeatherService {
     this.signalKService = signalKService ?? new SignalKService(this.app, this.logger);
     this.windCalculator = windCalculator ?? new WindCalculator(this.logger);
     this.marineService = marineService ?? null;
+    this.monitor = options.monitor;
+    if (this.weatherProvider.sourceRef !== 'vws-merged')
+      this.monitor?.register(this.weatherProvider);
+    if (marineService) this.monitor?.add('Open-Meteo Marine');
     this.signal = signal;
 
     this.logger('info', 'WeatherService initialized successfully');
@@ -224,7 +231,7 @@ export class WeatherService {
   /**
    * Start the weather service with hybrid emission system
    */
-  public async start(): Promise<void> {
+  public start(): void {
     if (this.state === 'running') {
       this.logger('warn', 'WeatherService already running');
       return;
@@ -270,7 +277,7 @@ export class WeatherService {
       // The plugin entry point pushes the live status banner immediately after
       // start() returns, so a banner write here would be overwritten on the
       // same tick. Likewise, startup errors are surfaced via setPluginError in
-      // index.ts handleStartupError(): rethrow and let the caller publish.
+      // index.ts rollbackStartup(): rethrow and let the caller publish.
     } catch (error) {
       this.state = 'error';
       const errorMessage = toErrorMessage(error);
@@ -394,7 +401,10 @@ export class WeatherService {
         return;
       }
       this.marineAwaitingPosition = false;
-      const marine = await this.marineService?.fetchMarine(position);
+      const service = this.marineService;
+      if (!service) return;
+      const fetch = () => service.fetchMarine(position);
+      const marine = await (this.monitor?.measure('Open-Meteo Marine', fetch) ?? fetch());
       if (!marine) return;
       // Drop the result if stop() ran during the fetch: stop() clears
       // currentMarineData, and writing here would resurrect a stale snapshot on
@@ -660,6 +670,10 @@ export class WeatherService {
    * source has no quota to report however `dailyApiQuota` is configured.
    * @private
    */
+  public providerSnapshot(used: number) {
+    return this.monitor?.snapshot(this.dailyQuota(), used);
+  }
+
   private dailyQuota(): number {
     return this.weatherProvider.dailyQuota ?? 0;
   }
@@ -951,7 +965,10 @@ export class WeatherService {
       // request that is about to fail again.
       if (this.health.kind === 'awaiting-position') this.health = { kind: 'ok' };
 
-      const weatherData = await this.weatherProvider.fetchCurrentWeather(position);
+      if (this.dailyQuota()) this.monitor?.position(position);
+      const fetch = () => this.weatherProvider.fetchCurrentWeather(position);
+      const weatherData = await (this.monitor?.measure(this.weatherProvider.name, fetch) ??
+        fetch());
 
       const enhancedWeatherData = this.enhanceWeatherData(weatherData, vesselData);
 

@@ -23,8 +23,9 @@ concurrency:
 # runners.
 jobs:
   validate:
-    uses: SignalK/signalk-server/.github/workflows/plugin-ci.yml@40e02eadf761d77fa20ae4df453c20ed80e6941e # master 2026-12-05
+    uses: SignalK/signalk-server/.github/workflows/plugin-ci.yml@57e9dc5058a57449a9b904630bc45685e93e866c # master 2026-12-23
     with:
       test-command: npm run test:run
       build-command: npm run build
+      platforms: '["linux", "linux-arm64", "macos", "windows"]'
       node-versions: ${{ github.event_name == 'pull_request' && '["22"]' || '["22", "24"]' }}
