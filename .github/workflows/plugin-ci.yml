@@ -23,7 +23,7 @@ concurrency:
 # runners.
 jobs:
   validate:
-    uses: SignalK/signalk-server/.github/workflows/plugin-ci.yml@57e9dc5058a57449a9b904630bc45685e93e866c # master 2026-12-23
+    uses: SignalK/signalk-server/.github/workflows/plugin-ci.yml@999870a003db595db07aa7b7cc76466c22b6b7be # master 2026-12-23
     with:
       test-command: npm run test:run
       build-command: npm run build
